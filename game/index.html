@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen Drift — a space exploration game</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #04060d;
+    height: 100%;
+    overflow: hidden;
+    font-family: monospace, ui-monospace, "DejaVu Sans Mono", sans-serif;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  canvas {
+    display: block;
+    background: #05070f;
+    box-shadow: 0 0 60px rgba(80, 120, 255, 0.15);
+  }
+  #status {
+    color: #7f8fc9;
+    font-size: 12px;
+    min-height: 14px;
+    text-align: center;
+  }
+  #help {
+    color: #4d5a80;
+    font-size: 11px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div id="status"></div>
+<div id="help">LUMEN DRIFT — survey six worlds, then bring the SS Lumen home &middot; WASD thrust &middot; SPACE brake &middot; E scan &middot; M map &middot; P pause &middot; R restart</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
