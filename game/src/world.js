@@ -8,7 +8,8 @@
 import {
   ASTEROID_BELT_INNER, ASTEROID_BELT_OUTER, ASTEROID_COUNT,
   ASTEROID_BELT2_INNER, ASTEROID_BELT2_OUTER, ASTEROID2_COUNT,
-  ASTEROID_HIT_COOLDOWN, ASTEROID_HIT_DAMAGE,
+  ASTEROID_HIT_COOLDOWN, ASTEROID_HIT_DAMAGE, BLACKHOLE, METEORS, PULSAR,
+  SCANNABLES, TRAFFIC, TWIN_ORBIT,
   CARD_SMITH_REMOVE_COST, CARD_SMITH_UPGRADE_COST,
   COMET_ORBIT, COMET_SIZE, COMET_YIELD, CREW_MAX_LEVEL, CREW_XP_PER_LEVEL,
   DISCOVERIES_MAX, ENCOUNTERS, ENCOUNTER_ENERGY, ENCOUNTER_HAND_SIZE,
@@ -109,6 +110,7 @@ export function scoreOf(world) {
   return world.surveyedCount * 100 + world.discoveries * 25
     + world.credits + world.echoShards * 500 + crewLevelTotal(world) * 100
     + (world.comet.surveyed ? 300 : 0)
+    + (world.scannables?.filter((b) => b.surveyed).length ?? 0) * 100
     + (world.cards?.played ?? 0) * 10 + (world.cards?.encountersWon ?? 0) * 200
     + (world.cards?.deck.length ?? 0) * 5
     + (world.phase === 'won' ? 1000 : 0);
@@ -243,6 +245,22 @@ export function createWorld(seed = 1, best = null) {
     encountersDone: [],
     comet: { id: 'comet', name: 'Comet Moth', kind: 'Comet tail', size: COMET_SIZE, angle: 0.8, orbit: COMET_ORBIT, x: 0, y: 0, surveyed: false, yield: { ...COMET_YIELD }, flavor: 'Comet tail', lore: '"Moth carries the mail we never sent." — First Crew, log 70' },
     surveyedCount: 0,
+    // New celestial bodies (fixed by design; positions in world coords):
+    // VOID MAW (black hole, hazard), Lantern Star (pulsar, timing hazard),
+    // Twin Sun (binary companion), plus three optional surveyables.
+    blackhole: { x: Math.cos(BLACKHOLE.angle) * BLACKHOLE.orbit, y: Math.sin(BLACKHOLE.angle) * BLACKHOLE.orbit, size: BLACKHOLE.size, name: 'VOID MAW' },
+    pulsar: { x: Math.cos(PULSAR.angle) * PULSAR.orbit, y: Math.sin(PULSAR.angle) * PULSAR.orbit, size: PULSAR.size, name: 'LANTERN STAR', beamAngle: 0 },
+    twin: { angle: 1.2, orbit: TWIN_ORBIT, size: 34, x: Math.cos(1.2) * TWIN_ORBIT, y: Math.sin(1.2) * TWIN_ORBIT, name: 'TWIN SUN' },
+    scannables: SCANNABLES.map((def) => ({
+      ...def, yield: { ...def.yield }, surveyed: false,
+      x: def.parent ? 0 : Math.cos(def.angle) * def.orbit,
+      y: def.parent ? 0 : Math.sin(def.angle) * def.orbit,
+    })),
+    traffic: TRAFFIC.map((t) => ({ ...t })),
+    meteors: METEORS.map((m) => ({ ...m })),
+    hazardCooldown: 0,
+    bhWarned: false,
+    pulsarWarned: false,
     log: [],
     scan: null, // { planet, progress }
     flare: { nextAt: FLARE_FIRST_AT, state: 'quiet', t: 0 },
@@ -318,6 +336,11 @@ export function createWorld(seed = 1, best = null) {
   // Comet Moth starts on its wide orbit.
   world.comet.x = Math.cos(world.comet.angle) * COMET_ORBIT;
   world.comet.y = Math.sin(world.comet.angle) * COMET_ORBIT;
+  // TIDE, the moon of Halcyon-12, starts on its little orbit.
+  const moon = world.scannables.find((b) => b.id === 'moon');
+  const halcyon = world.planets.find((p) => p.id === 'halcyon');
+  moon.x = halcyon.x + Math.cos(moon.angle) * moon.orbit;
+  moon.y = halcyon.y + Math.sin(moon.angle) * moon.orbit;
   return world;
 }
 
@@ -384,7 +407,27 @@ export function startScan(world) {
       return true;
     }
   }
+  // Bonus bodies (moon, dwarf, hulk) scan only when they are nearer than
+  // any planet in range — a moon parked next to its world must not steal
+  // the world's own survey.
+  let nearBonus = null;
+  let nearBonusD = Infinity;
+  for (const b of world.scannables) {
+    if (b.surveyed) continue;
+    const bd = distance(world.ship.x, world.ship.y, b.x, b.y) - b.size;
+    if (bd < scanRange(world) && bd < nearBonusD) { nearBonus = b; nearBonusD = bd; }
+  }
   const near = nearestPlanet(world, scanRange(world));
+  if (nearBonus !== null && (near === null || nearBonusD < near.edgeDistance)) {
+    if (world.ship.fuel < SCAN_FUEL_COST) {
+      showToast(world, 'Not enough fuel to scan — dock at the station');
+      return false;
+    }
+    world.ship.fuel -= SCAN_FUEL_COST;
+    world.scan = { planet: nearBonus, progress: 0 };
+    spawnRing(world, nearBonus.x, nearBonus.y, '#8fe8dd', 140);
+    return true;
+  }
   if (near === null) return false;
   if (near.planet.surveyed) {
     showToast(world, `${near.planet.name} already surveyed`);
@@ -504,7 +547,8 @@ function finishScan(world) {
   const { planet } = world.scan;
   const isComet = planet.id === 'comet';
   world.scan = null;
-  if (!isComet) {
+  const isBonus = planet.kind !== undefined && planet.kind.includes('bonus');
+  if (!isComet && !isBonus) {
     planet.surveyed = true;
     world.surveyedCount += 1;
   }
@@ -528,6 +572,18 @@ function finishScan(world) {
     addLog(world, `Comet Moth surveyed — ${gains} · +${earned} cr`);
     showToast(world, `COMET MOTH surveyed — ${gains}`, 3.5);
     burst(world, planet.x, planet.y, '#a8e8f0', 30);
+    return;
+  }
+  // Optional surveyables (moon, dwarf planet, derelict hulk): bonus finds,
+  // not part of the 20-world Chart — no count, no event/draft/encounter.
+  if (isBonus) {
+    planet.surveyed = true;
+    addLog(world, `${planet.name} surveyed (bonus) — ${gains} · +${earned} cr`);
+    addLog(world, planet.lore);
+    showToast(world, `${planet.name} surveyed — bonus find · ${gains}`, 3.5);
+    burst(world, planet.x, planet.y, planet.accent, 30);
+    spawnRing(world, planet.x, planet.y, planet.accent, 160);
+    spawnFloatText(world, planet.x, planet.y - planet.size - 30, gains, '#8fe8dd');
     return;
   }
   // Crew XP: the specialist for this world earns 1 (2 if Medbay is doubled).
@@ -1035,6 +1091,56 @@ function stepMines(world, dt) {
   }
 }
 
+function stepHazards(world, dt) {
+  if (world.hazardCooldown > 0) world.hazardCooldown -= dt;
+  const ship = world.ship;
+  // VOID MAW (black hole): pull inside its range, burn inside the edge,
+  // heavy damage past the horizon.
+  const bh = world.blackhole;
+  const bd = distance(ship.x, ship.y, bh.x, bh.y);
+  if (bd < BLACKHOLE.pullRange) {
+    const pull = 90 * (1 - bd / BLACKHOLE.pullRange) * dt;
+    const nx = (bh.x - ship.x) / (bd || 1);
+    const ny = (bh.y - ship.y) / (bd || 1);
+    ship.vx += nx * pull;
+    ship.vy += ny * pull;
+    if (!world.bhWarned) {
+      world.bhWarned = true;
+      addLog(world, 'VOID MAW — black hole ahead! Its pull is dragging the ship');
+      showToast(world, '⚠ VOID MAW — BLACK HOLE — KEEP CLEAR ⚠', 4);
+    }
+    if (bd < BLACKHOLE.burnRange && world.hazardCooldown <= 0) {
+      const dmg = bd < BLACKHOLE.horizonRange ? 20 : 6;
+      damageHull(world, dmg * dt * 3);
+      world.shake = 0.3;
+      if (world.hazardCooldown <= 0) world.hazardCooldown = 0.5;
+    }
+  } else if (bd > BLACKHOLE.pullRange + 150) {
+    world.bhWarned = false;
+  }
+  // LANTERN STAR (pulsar): twin beams sweep around; standing in a beam burns.
+  const ps = world.pulsar;
+  ps.beamAngle = world.time * PULSAR.beamSpeed;
+  const pd = distance(ship.x, ship.y, ps.x, ps.y);
+  if (pd < PULSAR.beamLen) {
+    const toShip = Math.atan2(ship.y - ps.y, ship.x - ps.x);
+    let diff = Math.abs(toShip - ps.beamAngle) % Math.PI;
+    if (diff > Math.PI / 2) diff = Math.PI - diff;
+    const inBeam = diff < PULSAR.beamHalfAngle;
+    if (inBeam) {
+      if (!world.pulsarWarned) {
+        world.pulsarWarned = true;
+        addLog(world, 'LANTERN STAR beam sweeping over the ship — hull burning');
+        showToast(world, '⚠ PULSAR BEAM — MOVE OUT OF THE LIGHT ⚠', 3);
+      }
+      damageHull(world, 5 * dt);
+      world.shake = Math.max(world.shake, 0.15);
+    } else {
+      world.pulsarWarned = false;
+    }
+  }
+}
+
 function stepDrones(world, dt) {
   if (world.drones <= 0) return;
   // Lantern Bees fly in formation and pick off asteroids that get too close.
@@ -1107,6 +1213,16 @@ export function stepWorld(world, input, dt) {
   world.comet.angle += (38 / COMET_ORBIT) * dt;
   world.comet.x = Math.cos(world.comet.angle) * COMET_ORBIT;
   world.comet.y = Math.sin(world.comet.angle) * COMET_ORBIT;
+  // TIDE circles Halcyon-12; Twin Sun circles SOL.
+  const moon = world.scannables.find((b) => b.id === 'moon');
+  const halcyon = world.planets.find((p) => p.id === 'halcyon');
+  moon.angle += (26 / moon.orbit) * dt;
+  moon.x = halcyon.x + Math.cos(moon.angle) * moon.orbit;
+  moon.y = halcyon.y + Math.sin(moon.angle) * moon.orbit;
+  world.twin.angle += (18 / TWIN_ORBIT) * dt;
+  world.twin.x = Math.cos(world.twin.angle) * TWIN_ORBIT;
+  world.twin.y = Math.sin(world.twin.angle) * TWIN_ORBIT;
+  stepHazards(world, dt);
 
   stepShip(world, input, dt);
   stepAsteroids(world, dt);

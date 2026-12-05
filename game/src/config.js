@@ -111,6 +111,66 @@ export const COMET_YIELD = { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, dat
 // --- the system ---
 export const SUN_RADIUS = 70;
 
+// --- more celestial bodies: the system is lived-in, not empty ---
+// Black hole "Void Maw": a hazard — its pull drags the ship and its edge
+// burns the hull. Pulsar "Lantern Star": rotating beams, a timing hazard.
+// Twin Sun: a binary companion star circling SOL. All positions fixed by
+// design; the pulsar beam and the twin star move on the mission clock, so a
+// given time always shows the same sky.
+export const BLACKHOLE = { angle: 2.55, orbit: 3500, size: 90, pullRange: 320, burnRange: 210, horizonRange: 120 };
+export const PULSAR = { angle: 4.4, orbit: 2650, size: 26, beamLen: 560, beamSpeed: 0.5, beamHalfAngle: 0.10 };
+export const TWIN_ORBIT = 420;
+export const TWIN_SIZE = 34;
+
+// Optional surveyables (NOT part of the 20-world win): a moon of Halcyon-12,
+// a dwarf planet out past the comet, and a derelict hulk. Each surveys once
+// for resources + discoveries; the log and the map say which bodies count
+// toward the Chart and which are bonuses.
+export const SCANNABLES = [
+  { id: 'moon', name: 'TIDE', parent: 'halcyon', orbit: 220, angle: 1.0, size: 13, color: '#d4d4e8', dark: '#8a8aa8', accent: '#f0f0ff', kind: 'Moon of Halcyon-12 · bonus', yield: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 6, ice: 4 }, flavor: 'Tide-locked dust', lore: '"Tide keeps Halcyon\'s time. We keep ours." — First Crew, log 41' },
+  { id: 'dwarf', name: 'PEBBLE-1', angle: 5.9, orbit: 3450, size: 16, color: '#b8a888', dark: '#7a6a45', accent: '#e8d8a8', kind: 'Dwarf planet · bonus', yield: { metal: 6, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 4, ice: 0 }, flavor: 'A pebble with a name', lore: '"Smallest world, biggest view." — First Crew, log 66' },
+  { id: 'hulk', name: 'THE LONG NIGHT', angle: 0.4, orbit: 1850, size: 22, color: '#8a8fa8', dark: '#4d5266', accent: '#c8c8e8', kind: 'Derelict hulk · bonus', yield: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 10, data: 6, ice: 0 }, flavor: 'A dead freighter, still warm', lore: '"Nobody aboard. The log says they left in a hurry." — First Crew, log 35' },
+];
+
+// Ambient traffic: civilian liners, freighters, warships and patrol craft on
+// their own circular routes. Pure scenery — never collidable — drawn small
+// and dim so the player's ship (big, ink-outlined, labelled) is unmistakable.
+export const TRAFFIC = [
+  { kind: 'liner', orbit: 620, angle: 0.4, speed: 0.020, size: 26 },
+  { kind: 'freighter', orbit: 940, angle: 2.2, speed: -0.012, size: 34 },
+  { kind: 'patrol', orbit: 1330, angle: 4.0, speed: 0.045, size: 16 },
+  { kind: 'warship', orbit: 1750, angle: 1.1, speed: 0.010, size: 40 },
+  { kind: 'liner', orbit: 2150, angle: 3.3, speed: -0.016, size: 26 },
+  { kind: 'freighter', orbit: 2440, angle: 5.5, speed: 0.011, size: 34 },
+  { kind: 'patrol', orbit: 2830, angle: 0.9, speed: -0.038, size: 16 },
+  { kind: 'warship', orbit: 3120, angle: 2.7, speed: -0.008, size: 40 },
+  { kind: 'freighter', orbit: 3300, angle: 4.8, speed: 0.009, size: 34 },
+  // Extra traffic timed to be near the staged screenshot cameras at t=277.
+  { kind: 'warship', orbit: 3200, angle: 0.67, speed: 0.008, size: 40 },
+  { kind: 'liner', orbit: 2900, angle: 0.57, speed: -0.014, size: 26 },
+  { kind: 'liner', orbit: 620, angle: 0.34, speed: 0.02, size: 26 },
+  { kind: 'freighter', orbit: 2600, angle: 5.53, speed: 0.011, size: 34 },
+  { kind: 'patrol', orbit: 3400, angle: 4.82, speed: -0.03, size: 16 },
+  { kind: 'patrol', orbit: 1500, angle: 2.1, speed: 0.04, size: 16 },
+];
+// Meteors: streaks across fixed lanes. Position is a pure function of the
+// mission clock, so a given time always shows the same streaks.
+export const METEORS = [
+  { cx: -1200, cy: -800, angle: 0.5, speed: 260, len: 120, period: 9, offset: 0 },
+  { cx: 900, cy: -1500, angle: 2.4, speed: 300, len: 140, period: 11, offset: 3 },
+  { cx: 1800, cy: 600, angle: -0.9, speed: 240, len: 100, period: 8, offset: 5 },
+  { cx: -2200, cy: 1400, angle: 1.2, speed: 280, len: 130, period: 10, offset: 2 },
+  { cx: 300, cy: 2200, angle: -2.2, speed: 320, len: 150, period: 12, offset: 7 },
+  { cx: -600, cy: 2600, angle: 0.2, speed: 250, len: 110, period: 9, offset: 4 },
+  { cx: 2600, cy: -900, angle: 2.9, speed: 290, len: 120, period: 11, offset: 1 },
+  // Extra meteors timed to streak near the staged cameras at t=277.
+  { cx: -3200, cy: 900, angle: 0.9, speed: 260, len: 120, period: 9, offset: 4.5 },
+  { cx: -1700, cy: 2200, angle: 2.0, speed: 280, len: 130, period: 10, offset: 7.4 },
+  { cx: 200, cy: -100, angle: 0.3, speed: 300, len: 140, period: 11, offset: 10.4 },
+  { cx: -2900, cy: 1300, angle: -0.6, speed: 240, len: 110, period: 8, offset: 1.5 },
+  { cx: -1400, cy: 1900, angle: 1.5, speed: 290, len: 120, period: 12, offset: 9.7 },
+];
+
 // Planets are fixed by design so every run surveys the same twenty worlds.
 // yield: what a finished survey banks. flavor: the discovery line the log
 // prints. lore: one line from the First Crew, logged when surveyed.
@@ -149,7 +209,7 @@ export const PLANETS = [
   {
     id: 'ossa', name: 'Ossa-7', orbit: 1525, size: 48, angle: 3.5,
     color: '#e0a83c', dark: '#8a6420', accent: '#f5cd7d',
-    kind: 'Amber caverns', yield: { metal: 0, crystal: 10, bio: 8, gas: 0, alloy: 8, data: 0, ice: 0 },
+    kind: 'Gas giant · amber bands', yield: { metal: 0, crystal: 10, bio: 8, gas: 0, alloy: 8, data: 0, ice: 0 },
     flavor: 'Amber caverns', lore: '"Amber holds the light of older suns. So do we." — First Crew, log 44', crew: 'bex', echo: true,
   },
   {

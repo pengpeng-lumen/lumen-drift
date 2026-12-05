@@ -135,6 +135,9 @@ export function stageShot(world, name) {
     for (const e of buildStartingDeck(null).slice(0, 5)) {
       world.cards.deck.push({ uid: world.nextUid++, cardId: e.cardId, up: false });
     }
+    // The encounter flash is frozen ON in a staged render (time never
+    // advances) — clear it so the shot is not washed red.
+    world.flash = null;
     return true;
   }
 

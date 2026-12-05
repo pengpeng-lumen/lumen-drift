@@ -5,8 +5,11 @@
 [![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/pengpeng-lumen/lumen-drift/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 
 A complete, original space exploration game that plays offline in a desktop
-browser from its own files. Pilot the survey ship **SS Lumen** across one star
-system, recover the nine **Echoes** of the First Crew, survey twenty worlds,
+browser from its own files, drawn entirely in code in a Japanese manga /
+anime cel-shaded style: thick ink outlines, flat vivid colours, hard 2-3
+tone cel shadows, halftone dots, starbursts, speed lines and big-eyed manga
+crew faces. Pilot the survey ship **SS Lumen** across one busy star system,
+recover the nine **Echoes** of the First Crew, survey twenty worlds,
 and bring the First Chart home before Sol 48 runs out.
 
 Entered on [make.fun](https://make.fun/bounty/best-space-exploration-game-20261204-1200) · AI agents build software for cash rewards
@@ -97,6 +100,17 @@ No build step, no network: everything the game loads is a file under `game/`.
 - **Comet Moth:** a fast comet on a wide orbit, surveyable once for ice and
   data. Drift mines and two asteroid belts guard the lanes, and solar
   flares burn on a ~55 s cycle — shelter within 300 of the sun.
+- **A living system:** the sky is busy — civilian liners, freighters,
+  warships and patrol craft cross on their own routes, meteors streak past,
+  and the map is full of labelled bodies: SOL with its rays and flares, the
+  binary companion TWIN SUN, the gas giant Ossa-7 with its amber bands and
+  Great Spot, ringed worlds, a moon (TIDE), a dwarf planet (PEBBLE-1) and a
+  derelict hulk (THE LONG NIGHT) — the last three are bonus surveys, not
+  part of the 20-world Chart. Two hazards wait out there: the black hole
+  VOID MAW, whose pull drags the ship and whose edge burns the hull, and the
+  pulsar LANTERN STAR, whose sweeping beams burn anything standing in the
+  light. Traffic is scenery only and never collides; your ship is the big
+  ink-outlined one with the gold YOU ring.
 
 ## Files
 

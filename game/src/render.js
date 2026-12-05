@@ -6,9 +6,9 @@
 // drift mines, and the First Chart title screen.
 
 import {
-  COMET_ORBIT, CREW, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED, FLARE_SHIELD_RANGE,
-  MISSION_DEADLINE_SOLS, RESOURCES, SCAN_RANGE_PAD, SUN_RADIUS,
-  UPGRADES, VIEW_H, VIEW_W, formatTime,
+  BLACKHOLE, COMET_ORBIT, CREW, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED,
+  FLARE_SHIELD_RANGE, MISSION_DEADLINE_SOLS, PULSAR, RESOURCES,
+  SCAN_RANGE_PAD, SUN_RADIUS, UPGRADES, VIEW_H, VIEW_W, formatTime,
 } from './config.js';
 import { CARDS, RARITY_COLOR, cardById } from './cards.js';
 import {
@@ -28,6 +28,111 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+
+// --- Manga / anime cel-shaded style ---
+// Flat vivid colours, thick ink outlines, hard 2-3 tone cel shadows (no
+// gradients), halftone dots, starbursts, speed lines. Everything is drawn
+// in code; nothing is loaded from the network.
+const INK = '#14101f';
+
+function inkStroke(ctx, w) {
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = w;
+}
+
+// Flat disc with hard cel shading: base colour, a dark crescent on the
+// lower-right, a light crescent top-left, halftone dots inside the shadow,
+// and a thick ink outline. No gradients anywhere in this style.
+function celDisc(ctx, x, y, r, base, dark, light, outlineW) {
+  ctx.fillStyle = base;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.clip();
+  // Dark crescent: a disc offset down-right, hard edge.
+  ctx.fillStyle = dark;
+  ctx.beginPath();
+  ctx.arc(x + r * 0.42, y + r * 0.38, r * 0.95, 0, Math.PI * 2);
+  ctx.fill();
+  // Light crescent: a disc offset up-left, clipped to the top-left.
+  ctx.fillStyle = light;
+  ctx.beginPath();
+  ctx.arc(x - r * 0.45, y - r * 0.45, r * 0.7, 0, Math.PI * 2);
+  ctx.fill();
+  // Halftone dots inside the shadow (deterministic grid).
+  ctx.fillStyle = dark;
+  const step = Math.max(7, r * 0.24);
+  for (let gy = y - r; gy <= y + r; gy += step) {
+    for (let gx = x - r; gx <= x + r; gx += step) {
+      const dx = gx - (x + r * 0.42);
+      const dy = gy - (y + r * 0.38);
+      const insideDisc = (gx - x) * (gx - x) + (gy - y) * (gy - y) < (r - 2) * (r - 2);
+      const insideShadow = dx * dx + dy * dy < (r * 0.95) * (r * 0.95);
+      const outsideLight = (gx - (x - r * 0.45)) * (gx - (x - r * 0.45)) + (gy - (y - r * 0.45)) * (gy - (y - r * 0.45)) > (r * 0.7) * (r * 0.7);
+      if (insideDisc && insideShadow && outsideLight) {
+        ctx.beginPath();
+        ctx.arc(gx + ((gy / step) % 2) * step * 0.5, gy, Math.max(1, r * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+  inkStroke(ctx, outlineW ?? Math.max(2, r * 0.07));
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+// Jagged manga starburst (impact / discovery / title accents).
+function starburst(ctx, x, y, r, points, fill, stroke) {
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+    const px = x + Math.cos(a) * rr;
+    const py = y + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    inkStroke(ctx, 2.5);
+    ctx.stroke();
+  }
+}
+
+// Parallel speed lines behind a moving object, manga-style.
+function speedLines(ctx, x, y, angle, len, count, color, width) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width ?? 2;
+  for (let i = 0; i < count; i++) {
+    const off = (i - (count - 1) / 2) * 14;
+    const px = x - Math.cos(angle) * 18 + Math.cos(angle + Math.PI / 2) * off;
+    const py = y - Math.sin(angle) * 18 + Math.sin(angle + Math.PI / 2) * off;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px - Math.cos(angle) * len, py - Math.sin(angle) * len);
+    ctx.stroke();
+  }
+}
+
+// Bold manga text: dark ink outline under a bright fill, always readable.
+function mangaText(ctx, text, x, y, size, fill, align) {
+  ctx.font = `bold ${size}px monospace`;
+  ctx.textAlign = align ?? 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(3, size * 0.18);
+  ctx.strokeStyle = INK;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
 }
 
 function bar(ctx, x, y, w, h, fraction, fill, label, valueText) {
@@ -50,30 +155,67 @@ function bar(ctx, x, y, w, h, fraction, fill, label, valueText) {
 }
 
 function drawStarfield(ctx, world, camX, camY, zoom) {
-  const bg = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  bg.addColorStop(0, '#05070f');
-  bg.addColorStop(0.55, '#0a0d1f');
-  bg.addColorStop(1, '#120a24');
-  ctx.fillStyle = bg;
+  // Flat manga night: one deep indigo field, no gradient.
+  ctx.fillStyle = '#0a0620';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 
+  // Nebulae as flat cel blobs: a big flat disc, a darker offset disc, and a
+  // halftone dot field — hard edges, two tones, very manga.
   for (const n of world.nebulae) {
     const sx = (n.x - camX * 0.12) * zoom + VIEW_W / 2;
     const sy = (n.y - camY * 0.12) * zoom + VIEW_H / 2;
     const r = n.r * zoom;
     if (sx < -r || sx > VIEW_W + r || sy < -r || sy > VIEW_H + r) continue;
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
-    g.addColorStop(0, n.color);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.62;
-    ctx.fillStyle = g;
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = n.color;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fill();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#0a0620';
+    ctx.beginPath();
+    ctx.arc(sx + r * 0.3, sy + r * 0.25, r * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#ffffff';
+    const step = 26;
+    for (let gy = sy - r; gy <= sy + r; gy += step) {
+      for (let gx = sx - r; gx <= sx + r; gx += step) {
+        if ((gx - sx) * (gx - sx) + (gy - sy) * (gy - sy) < r * r * 0.8) {
+          ctx.beginPath();
+          ctx.arc(gx, gy, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
   }
   ctx.globalAlpha = 1;
+  // Distant spiral galaxies: two dotted arms around a bright core.
+  for (let gi = 0; gi < 3; gi++) {
+    const n = world.nebulae[gi];
+    if (!n) break;
+    const sx = (n.x - camX * 0.12) * zoom + VIEW_W / 2;
+    const sy = (n.y - camY * 0.12) * zoom + VIEW_H / 2;
+    const r = n.r * 0.16 * zoom;
+    if (sx < -r || sx > VIEW_W + r || sy < -r || sy > VIEW_H + r) continue;
+    ctx.fillStyle = '#fff0a8';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(232, 238, 255, 0.85)';
+    for (let a = 0; a < Math.PI * 4; a += 0.25) {
+      const rr = (a / (Math.PI * 4)) * r;
+      for (const arm of [0, Math.PI]) {
+        const px = sx + Math.cos(a + arm + gi) * rr;
+        const py = sy + Math.sin(a + arm + gi) * rr * 0.45;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
 
-  const starColors = ['#e8eeff', '#ffe9a8', '#a8d4ff', '#ffb8a8'];
+  const starColors = ['#ffffff', '#ffe9a8', '#a8d4ff', '#ffb8a8'];
   for (const s of world.stars) {
     const sx = (s.x - camX * s.depth) * zoom + VIEW_W / 2;
     const sy = (s.y - camY * s.depth) * zoom + VIEW_H / 2;
@@ -81,19 +223,20 @@ function drawStarfield(ctx, world, camX, camY, zoom) {
     const a = 0.45 + 0.4 * Math.sin(world.time * s.twinkle + s.phase);
     ctx.globalAlpha = clamp(a, 0.15, 0.95);
     ctx.fillStyle = starColors[Math.floor(s.phase * 10) % starColors.length];
-    ctx.beginPath();
-    ctx.arc(sx, sy, s.r * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    // A few bright stars get a cross sparkle.
     if (s.r > 1.6) {
-      ctx.strokeStyle = starColors[0];
-      ctx.lineWidth = 1;
+      // Manga sparkle star: a 4-point star, not a plain dot.
+      const R = s.r * 3.2 * zoom;
       ctx.beginPath();
-      ctx.moveTo(sx - 5 * zoom, sy);
-      ctx.lineTo(sx + 5 * zoom, sy);
-      ctx.moveTo(sx, sy - 5 * zoom);
-      ctx.lineTo(sx, sy + 5 * zoom);
-      ctx.stroke();
+      ctx.moveTo(sx, sy - R);
+      ctx.quadraticCurveTo(sx, sy, sx + R, sy);
+      ctx.quadraticCurveTo(sx, sy, sx, sy + R);
+      ctx.quadraticCurveTo(sx, sy, sx - R, sy);
+      ctx.quadraticCurveTo(sx, sy, sx, sy - R);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.r * zoom, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
   ctx.globalAlpha = 1;
@@ -103,27 +246,62 @@ function drawSun(ctx, camX, camY, zoom) {
   const sx = (0 - camX) * zoom + VIEW_W / 2;
   const sy = (0 - camY) * zoom + VIEW_H / 2;
   const r = SUN_RADIUS * zoom;
-  const glow = ctx.createRadialGradient(sx, sy, r * 0.4, sx, sy, r * 3.2);
-  glow.addColorStop(0, 'rgba(255, 190, 80, 0.55)');
-  glow.addColorStop(0.4, 'rgba(255, 140, 50, 0.18)');
-  glow.addColorStop(1, 'rgba(255, 140, 50, 0)');
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(sx, sy, r * 3.2, 0, Math.PI * 2);
-  ctx.fill();
-  const body = ctx.createRadialGradient(sx - r * 0.25, sy - r * 0.25, r * 0.1, sx, sy, r);
-  body.addColorStop(0, '#fff3c4');
-  body.addColorStop(0.55, '#ffc95e');
-  body.addColorStop(1, '#ff8a2a');
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.arc(sx, sy, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffe9a8';
-  ctx.font = `bold ${Math.max(11, 13 * zoom)}px monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText('SOL', sx, sy + r + 8);
+  // Manga rays: alternating long/short triangles, slowly turning.
+  const rayTurn = 0.02;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + rayTurn;
+    const long = i % 2 === 0;
+    const rl = long ? r * 2.1 : r * 1.55;
+    const rw = long ? 0.09 : 0.06;
+    ctx.fillStyle = i % 2 === 0 ? '#ffd94d' : '#ff9a2a';
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(sx + Math.cos(a - rw) * r * 0.9, sy + Math.sin(a - rw) * r * 0.9);
+    ctx.lineTo(sx + Math.cos(a) * rl, sy + Math.sin(a) * rl);
+    ctx.lineTo(sx + Math.cos(a + rw) * r * 0.9, sy + Math.sin(a + rw) * r * 0.9);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // Flat cel sun: vivid disc, hard shadow crescent, highlight, ink outline.
+  celDisc(ctx, sx, sy, r, '#ffd94d', '#ff9a2a', '#fff3c4', Math.max(3, r * 0.05));
+  // Flare tongues: little flame triangles on the rim.
+  ctx.fillStyle = '#ff7847';
+  for (let i = 0; i < 5; i++) {
+    const a = 0.7 + i * 1.25;
+    const fx = sx + Math.cos(a) * r * 0.98;
+    const fy = sy + Math.sin(a) * r * 0.98;
+    ctx.beginPath();
+    ctx.moveTo(fx - 6, fy);
+    ctx.lineTo(fx + Math.cos(a) * 16, fy + Math.sin(a) * 16);
+    ctx.lineTo(fx + 6, fy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  mangaText(ctx, 'SOL', sx, sy + r + 16, Math.max(11, 13 * zoom), '#ffe9a8', 'center');
+}
+
+// Twin Sun: the binary companion, a smaller cel star on its own orbit.
+function drawTwinSun(ctx, world, camX, camY, zoom) {
+  const t = world.twin;
+  const sx = (t.x - camX) * zoom + VIEW_W / 2;
+  const sy = (t.y - camY) * zoom + VIEW_H / 2;
+  const r = t.size * zoom;
+  if (sx < -r - 80 || sx > VIEW_W + r + 80 || sy < -r - 80 || sy > VIEW_H + r + 80) return;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.4;
+    ctx.fillStyle = '#a8d4ff';
+    ctx.globalAlpha = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(sx + Math.cos(a - 0.08) * r * 0.9, sy + Math.sin(a - 0.08) * r * 0.9);
+    ctx.lineTo(sx + Math.cos(a) * r * 1.8, sy + Math.sin(a) * r * 1.8);
+    ctx.lineTo(sx + Math.cos(a + 0.08) * r * 0.9, sy + Math.sin(a + 0.08) * r * 0.9);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  celDisc(ctx, sx, sy, r, '#a8d4ff', '#5d7fd4', '#e8f4ff', 3);
+  mangaText(ctx, 'TWIN SUN', sx, sy + r + 14, Math.max(10, 12 * zoom), '#a8d4ff', 'center');
 }
 
 function drawOrbit(ctx, radius, camX, camY, zoom) {
@@ -136,35 +314,245 @@ function drawOrbit(ctx, radius, camX, camY, zoom) {
   ctx.stroke();
 }
 
-function drawPlanet(ctx, p, camX, camY, zoom, time) {
-  const sx = (p.x - camX) * zoom + VIEW_W / 2;
-  const sy = (p.y - camY) * zoom + VIEW_H / 2;
-  const r = p.size * zoom;
-  if (sx < -r - 110 || sx > VIEW_W + r + 110 || sy < -r - 110 || sy > VIEW_H + r + 110) return;
-  const halo = ctx.createRadialGradient(sx, sy, r * 0.8, sx, sy, r * 1.7);
-  halo.addColorStop(0, p.color + '44');
-  halo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(sx, sy, r * 1.7, 0, Math.PI * 2);
-  ctx.fill();
-  const lx = sx - (p.x / (Math.hypot(p.x, p.y) || 1)) * r * 0.35;
-  const ly = sy - (p.y / (Math.hypot(p.x, p.y) || 1)) * r * 0.35;
-  const body = ctx.createRadialGradient(lx, ly, r * 0.1, sx, sy, r);
-  body.addColorStop(0, p.accent);
-  body.addColorStop(0.55, p.color);
-  body.addColorStop(1, p.dark);
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.arc(sx, sy, r, 0, Math.PI * 2);
-  ctx.fill();
-  // Surface texture: bands + craters, fixed by the planet's id hash.
-  let h = 0;
-  for (const ch of p.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(sx, sy, r, 0, Math.PI * 2);
-  ctx.clip();
+// One distinct manga feature per world, drawn inside the clipped disc.
+function planetFeature(ctx, p, sx, sy, r, h) {
+  const R = (v, min, max) => min + ((h >>> v) % 1000) / 1000 * (max - min);
+  if (p.id === 'ossa') {
+    // GAS GIANT: flat bands + the Great Amber Spot.
+    ctx.fillStyle = p.dark;
+    ctx.globalAlpha = 0.55;
+    for (let i = 0; i < 4; i++) {
+      const by = sy - r + (0.2 + i * 0.22) * r * 2;
+      ctx.fillRect(sx - r, by - r * 0.07, r * 2, r * 0.14);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ff6b3c';
+    ctx.beginPath();
+    ctx.ellipse(sx + r * 0.3, sy + r * 0.25, r * 0.34, r * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffb347';
+    ctx.beginPath();
+    ctx.ellipse(sx + r * 0.3, sy + r * 0.25, r * 0.18, r * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  if (p.id === 'vela') {
+    // Crystal vents: shard triangles.
+    ctx.fillStyle = p.accent;
+    for (let i = 0; i < 5; i++) {
+      const cx = sx + (R(i * 3, -0.6, 0.6)) * r;
+      const cy = sy + (R(i * 5, -0.5, 0.5)) * r;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r * 0.3);
+      ctx.lineTo(cx + r * 0.12, cy + r * 0.12);
+      ctx.lineTo(cx - r * 0.12, cy + r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      inkStroke(ctx, 1.5);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'keth') {
+    // Rust dunes: wavy dune lines.
+    ctx.strokeStyle = p.dark;
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const by = sy - r * 0.5 + i * r * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(sx - r, by);
+      ctx.quadraticCurveTo(sx - r * 0.3, by - r * 0.18, sx, by);
+      ctx.quadraticCurveTo(sx + r * 0.3, by + r * 0.18, sx + r, by);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'iro') {
+    // Spore meadows: spore dots + soft blobs.
+    ctx.fillStyle = p.accent;
+    for (let i = 0; i < 8; i++) {
+      ctx.beginPath();
+      ctx.arc(sx + R(i * 2, -0.7, 0.7) * r, sy + R(i * 4, -0.7, 0.7) * r, r * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  if (p.id === 'tal' || p.id === 'hush') {
+    // Frozen worlds: ice caps + crack lines.
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - r * 0.78, r * 0.7, r * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#e8f4ff';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(sx - r * 0.5 + i * r * 0.4, sy - r * 0.2);
+      ctx.lineTo(sx - r * 0.3 + i * r * 0.4, sy + r * 0.4);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'pyra') {
+    // Volcanic flows: lava cracks.
+    ctx.strokeStyle = '#ff6b3c';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 4; i++) {
+      const lx = sx + R(i * 3, -0.6, 0.6) * r;
+      ctx.beginPath();
+      ctx.moveTo(lx, sy - r * 0.7);
+      ctx.lineTo(lx + r * 0.15, sy);
+      ctx.lineTo(lx - r * 0.1, sy + r * 0.7);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'cinder') {
+    // Ash plains: crater field.
+    for (let i = 0; i < 7; i++) {
+      ctx.fillStyle = p.dark;
+      ctx.beginPath();
+      ctx.arc(sx + R(i * 2, -0.7, 0.7) * r, sy + R(i * 5, -0.7, 0.7) * r, r * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      inkStroke(ctx, 1.5);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'halcyon') {
+    // Sapphire oceans: wave arcs + city lights on the dark side.
+    ctx.strokeStyle = '#e8f4ff';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 3; i++) {
+      const by = sy - r * 0.4 + i * r * 0.4;
+      ctx.beginPath();
+      ctx.arc(sx, by, r * 0.35, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffe9a8';
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.arc(sx + r * 0.1 + R(i * 3, 0, 0.6) * r, sy + R(i * 2, -0.2, 0.7) * r, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  if (p.id === 'zephyr') {
+    // Cloud decks: flat white cloud blobs.
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(sx + R(i * 3, -0.6, 0.6) * r, sy + R(i * 2, -0.5, 0.5) * r, r * 0.3, r * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  if (p.id === 'onyx') {
+    // Obsidian spires: black triangles.
+    ctx.fillStyle = '#1a1026';
+    for (let i = 0; i < 5; i++) {
+      const bx = sx + R(i * 3, -0.7, 0.7) * r;
+      ctx.beginPath();
+      ctx.moveTo(bx, sy - r * 0.55 + R(i * 2, 0, 0.3) * r);
+      ctx.lineTo(bx + r * 0.14, sy + r * 0.5);
+      ctx.lineTo(bx - r * 0.14, sy + r * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return;
+  }
+  if (p.id === 'mire') {
+    // Bog continents: blobs + reeds.
+    ctx.fillStyle = p.dark;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(sx + R(i * 3, -0.6, 0.6) * r, sy + R(i * 2, -0.5, 0.5) * r, r * 0.25, r * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#b5e89a';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const rx = sx + R(i * 5, -0.7, 0.7) * r;
+      ctx.beginPath();
+      ctx.moveTo(rx, sy + r * 0.5);
+      ctx.lineTo(rx, sy + r * 0.15);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'lumen') {
+    // Golden shallows: shallow rings + sparkles.
+    ctx.strokeStyle = '#fff0a8';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * (0.3 + i * 0.2), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'brine') {
+    // Salt flats: white salt patches.
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.arc(sx + R(i * 3, -0.6, 0.6) * r, sy + R(i * 2, -0.6, 0.6) * r, r * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  if (p.id === 'fable') {
+    // Story stones: standing stones.
+    ctx.fillStyle = p.dark;
+    for (let i = 0; i < 4; i++) {
+      const bx = sx + R(i * 3, -0.6, 0.6) * r;
+      ctx.fillRect(bx - r * 0.05, sy + R(i * 2, -0.5, 0.2) * r, r * 0.1, r * 0.35);
+    }
+    return;
+  }
+  if (p.id === 'wren') {
+    // Feather fields: feather arcs.
+    ctx.strokeStyle = p.accent;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 4; i++) {
+      const fx = sx + R(i * 3, -0.6, 0.6) * r;
+      ctx.beginPath();
+      ctx.arc(fx, sy + R(i * 2, -0.4, 0.4) * r, r * 0.2, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'kite') {
+    // Wind sails: sail triangles.
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 3; i++) {
+      const bx = sx + R(i * 3, -0.5, 0.5) * r;
+      ctx.beginPath();
+      ctx.moveTo(bx, sy - r * 0.4);
+      ctx.lineTo(bx + r * 0.2, sy + r * 0.2);
+      ctx.lineTo(bx - r * 0.2, sy + r * 0.2);
+      ctx.closePath();
+      ctx.fill();
+      inkStroke(ctx, 1.5);
+      ctx.stroke();
+    }
+    return;
+  }
+  if (p.id === 'ember') {
+    // Coal gardens: ember glow dots.
+    ctx.fillStyle = '#ff6b3c';
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.arc(sx + R(i * 2, -0.7, 0.7) * r, sy + R(i * 4, -0.7, 0.7) * r, r * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+  // Default: bands + craters (nym, sable, others).
   ctx.fillStyle = p.dark;
   ctx.globalAlpha = 0.4;
   for (let i = 0; i < 3; i++) {
@@ -172,66 +560,68 @@ function drawPlanet(ctx, p, camX, camY, zoom, time) {
     ctx.fillRect(sx - r, by - r * 0.08, r * 2, r * 0.16);
   }
   ctx.globalAlpha = 0.55;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5; i++) {
     const a = ((h >>> (i * 5)) % 628) / 100;
     const rr = r * (0.2 + ((h >>> (i * 3)) % 40) / 100);
-    const px = sx + Math.cos(a) * r * 0.45;
-    const py = sy + Math.sin(a) * r * 0.45;
     ctx.beginPath();
-    ctx.arc(px, py, rr * 0.5, 0, Math.PI * 2);
+    ctx.arc(sx + Math.cos(a) * r * 0.45, sy + Math.sin(a) * r * 0.45, rr * 0.5, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Terminator shadow on the far side from the sun.
-  const sh = ctx.createLinearGradient(sx - r, sy, sx + r, sy);
-  sh.addColorStop(0, 'rgba(0,0,0,0)');
-  sh.addColorStop(1, 'rgba(0,0,0,0.35)');
   ctx.globalAlpha = 1;
-  ctx.fillStyle = sh;
-  ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+}
+
+function drawPlanet(ctx, p, camX, camY, zoom, time) {
+  const sx = (p.x - camX) * zoom + VIEW_W / 2;
+  const sy = (p.y - camY) * zoom + VIEW_H / 2;
+  const r = p.size * zoom;
+  if (sx < -r - 110 || sx > VIEW_W + r + 110 || sy < -r - 110 || sy > VIEW_H + r + 110) return;
+  // Cel-shaded disc: flat base, hard shadow crescent, highlight, halftone,
+  // thick ink outline. The planet's own feature is clipped inside.
+  celDisc(ctx, sx, sy, r, p.color, p.dark, p.accent, Math.max(2.5, r * 0.07));
+  let h = 0;
+  for (const ch of p.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.clip();
+  planetFeature(ctx, p, sx, sy, r, h);
   ctx.restore();
-  // Rings for the banded worlds.
+  // Rings for the banded worlds, ink-outlined.
   if (p.id === 'nym' || p.id === 'zephyr') {
-    ctx.strokeStyle = p.id === 'nym' ? 'rgba(221, 184, 240, 0.55)' : 'rgba(240, 255, 255, 0.5)';
-    ctx.lineWidth = Math.max(2, 3 * zoom);
+    ctx.strokeStyle = p.id === 'nym' ? '#ddb8f0' : '#f0ffff';
+    ctx.lineWidth = Math.max(3, 4 * zoom);
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, r * 1.6, r * 0.45, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+    inkStroke(ctx, 1.5);
     ctx.beginPath();
     ctx.ellipse(sx, sy, r * 1.6, r * 0.45, -0.35, 0, Math.PI * 2);
     ctx.stroke();
   }
   // Echo marker: a voice-log of the First Crew hides here.
   if (p.echo && !p.surveyed) {
-    ctx.fillStyle = '#f0d47a';
-    ctx.font = 'bold 13px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('♪ ECHO HERE', sx, sy - r - 26);
+    mangaText(ctx, '♪ ECHO HERE', sx, sy - r - 26, 13, '#f0d47a', 'center');
   }
   if (p.surveyed) {
     ctx.strokeStyle = '#8fe8dd';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#8fe8dd';
-    ctx.font = 'bold 13px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('✓ SURVEYED', sx, sy - r - 12);
+    mangaText(ctx, '✓ SURVEYED', sx, sy - r - 12, 13, '#8fe8dd', 'center');
   }
-  ctx.fillStyle = '#e8eeff';
-  ctx.font = `bold ${Math.max(12, 14 * zoom)}px monospace`;
+  mangaText(ctx, p.name, sx, sy + r + 10, Math.max(12, 14 * zoom), '#ffffff', 'center');
+  ctx.fillStyle = 'rgba(200, 212, 255, 0.85)';
+  ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(p.name, sx, sy + r + 8);
-  ctx.fillStyle = 'rgba(200, 212, 255, 0.75)';
-  ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
-  ctx.fillText(p.kind, sx, sy + r + 24);
-  // Yield chips under the kind line, so the frame reads as a survey map.
+  ctx.fillText(p.kind, sx, sy + r + 26);
   const gains = RESOURCES.filter((res) => (p.yield[res.key] ?? 0) > 0)
     .map((res) => `${res.label} ${p.yield[res.key]}`).join(' · ');
   if (gains) {
-    ctx.fillStyle = 'rgba(232, 238, 255, 0.85)';
+    ctx.fillStyle = 'rgba(232, 238, 255, 0.9)';
     ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
-    ctx.fillText(gains, sx, sy + r + 40);
+    ctx.fillText(gains, sx, sy + r + 42);
   }
 }
 
@@ -239,38 +629,50 @@ function drawStation(ctx, world, camX, camY, zoom) {
   const s = world.station;
   const sx = (s.x - camX) * zoom + VIEW_W / 2;
   const sy = (s.y - camY) * zoom + VIEW_H / 2;
-  ctx.strokeStyle = nearStation(world) ? '#8fe8dd' : 'rgba(140, 200, 255, 0.5)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 6]);
+  // Docking range ring (dashed, teal when near).
+  ctx.strokeStyle = nearStation(world) ? '#8fe8dd' : 'rgba(140, 200, 255, 0.6)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([8, 7]);
   ctx.beginPath();
   ctx.arc(sx, sy, 46 * zoom, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = '#c8d4ff';
+  // Station ring: a big flat ring, slowly turning, with dock pods.
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(0.6 + world.time * 0.03);
+  ctx.fillStyle = '#8fa8e8';
   ctx.beginPath();
-  ctx.arc(sx, sy, 10 * zoom, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 34 * zoom, 12 * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#8fa8e8';
-  ctx.lineWidth = 3 * zoom;
+  inkStroke(ctx, 2.5);
+  ctx.stroke();
+  ctx.fillStyle = '#e8eeff';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 26 * zoom, 7 * zoom, 0, 0, Math.PI * 2);
+  ctx.fill();
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2 + 0.6;
+    const a = (i * Math.PI) / 2;
+    ctx.fillStyle = i % 2 === 0 ? '#f0d47a' : '#e8a860';
     ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(sx + Math.cos(a) * 26 * zoom, sy + Math.sin(a) * 26 * zoom);
+    ctx.arc(Math.cos(a) * 34 * zoom, Math.sin(a) * 12 * zoom, 5 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    inkStroke(ctx, 1.5);
     ctx.stroke();
   }
-  ctx.fillStyle = '#e8a860';
+  ctx.restore();
+  // Central hub: cel disc with a lit window.
+  celDisc(ctx, sx, sy, 12 * zoom, '#c8d4ff', '#5d7fa3', '#ffffff', 2.5);
+  ctx.fillStyle = '#f0d47a';
   ctx.beginPath();
-  ctx.arc(sx + 20 * zoom, sy - 14 * zoom, 4 * zoom, 0, Math.PI * 2);
+  ctx.arc(sx, sy, 4 * zoom, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#e8eeff';
-  ctx.font = `bold ${Math.max(11, 12 * zoom)}px monospace`;
+  mangaText(ctx, 'HOME STATION', sx, sy + 52 * zoom, Math.max(11, 12 * zoom), '#ffffff', 'center');
+  ctx.fillStyle = 'rgba(200, 212, 255, 0.8)';
+  ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText('HOME STATION', sx, sy + 52 * zoom);
-  ctx.fillStyle = 'rgba(200, 212, 255, 0.75)';
-  ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
-  ctx.fillText('dock: refuel + repair + upgrades 1-4', sx, sy + 68 * zoom);
+  ctx.fillText('dock: refuel + repair + upgrades 1-4', sx, sy + 70 * zoom);
 }
 
 function drawComet(ctx, world, camX, camY, zoom) {
@@ -278,31 +680,27 @@ function drawComet(ctx, world, camX, camY, zoom) {
   const sx = (c.x - camX) * zoom + VIEW_W / 2;
   const sy = (c.y - camY) * zoom + VIEW_H / 2;
   if (sx < -200 || sx > VIEW_W + 200 || sy < -200 || sy > VIEW_H + 200) return;
-  // Tail: a fading streak behind the head.
+  // Tail: three flat parallel streaks, no gradient.
   const tx = sx - Math.cos(c.angle) * 90 * zoom;
   const ty = sy - Math.sin(c.angle) * 90 * zoom;
-  const g = ctx.createLinearGradient(sx, sy, tx, ty);
-  g.addColorStop(0, 'rgba(168, 232, 240, 0.7)');
-  g.addColorStop(1, 'rgba(168, 232, 240, 0)');
-  ctx.strokeStyle = g;
-  ctx.lineWidth = 10 * zoom;
+  ctx.strokeStyle = 'rgba(168, 232, 240, 0.8)';
+  ctx.lineWidth = 5 * zoom;
   ctx.beginPath();
   ctx.moveTo(sx, sy);
   ctx.lineTo(tx, ty);
   ctx.stroke();
-  ctx.fillStyle = '#dff8ff';
+  ctx.strokeStyle = 'rgba(168, 232, 240, 0.45)';
+  ctx.lineWidth = 3 * zoom;
   ctx.beginPath();
-  ctx.arc(sx, sy, c.size * 0.6 * zoom, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#a8e8f0';
-  ctx.beginPath();
-  ctx.arc(sx, sy, c.size * zoom, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#e8eeff';
-  ctx.font = `bold ${Math.max(12, 13 * zoom)}px monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText(c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan', sx, sy + c.size * zoom + 8);
+  ctx.moveTo(sx - Math.cos(c.angle + 0.15) * 20 * zoom, sy - Math.sin(c.angle + 0.15) * 20 * zoom);
+  ctx.lineTo(tx - Math.cos(c.angle + 0.15) * 10 * zoom, ty - Math.sin(c.angle + 0.15) * 10 * zoom);
+  ctx.moveTo(sx - Math.cos(c.angle - 0.15) * 20 * zoom, sy - Math.sin(c.angle - 0.15) * 20 * zoom);
+  ctx.lineTo(tx - Math.cos(c.angle - 0.15) * 10 * zoom, ty - Math.sin(c.angle - 0.15) * 10 * zoom);
+  ctx.stroke();
+  // Head: cel disc, ink outline, sparkle.
+  celDisc(ctx, sx, sy, c.size * zoom, '#dff8ff', '#7ab8c8', '#ffffff', 3);
+  starburst(ctx, sx - c.size * 0.4 * zoom, sy - c.size * 0.4 * zoom, 7, 4, '#ffffff', false);
+  mangaText(ctx, c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan', sx, sy + c.size * zoom + 12, Math.max(12, 13 * zoom), '#a8e8f0', 'center');
 }
 
 function drawMines(ctx, world, camX, camY, zoom) {
@@ -312,26 +710,29 @@ function drawMines(ctx, world, camX, camY, zoom) {
     const sy = (m.y - camY) * zoom + VIEW_H / 2;
     if (sx < -30 || sx > VIEW_W + 30 || sy < -30 || sy > VIEW_H + 30) continue;
     const blink = 0.5 + 0.5 * Math.sin(world.time * 3 + m.blink);
-    ctx.fillStyle = `rgba(255, 107, 94, ${0.4 + 0.6 * blink})`;
+    // Spiky black mine, ink outline, blinking red core.
+    ctx.fillStyle = '#1a1026';
     ctx.beginPath();
-    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#ff6b5e';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      ctx.beginPath();
-      ctx.moveTo(sx + Math.cos(a) * 6, sy + Math.sin(a) * 6);
-      ctx.lineTo(sx + Math.cos(a) * 11, sy + Math.sin(a) * 11);
-      ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const rr = i % 2 === 0 ? 11 : 6;
+      const px = sx + Math.cos(a) * rr;
+      const py = sy + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 1.5);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255, 107, 94, ${0.5 + 0.5 * blink})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
 function drawAsteroids(ctx, world, camX, camY, zoom) {
-  ctx.fillStyle = '#8d8578';
-  ctx.strokeStyle = '#5d564a';
-  ctx.lineWidth = 1;
   for (const a of world.asteroids) {
     const sx = (a.x - camX) * zoom + VIEW_W / 2;
     const sy = (a.y - camY) * zoom + VIEW_H / 2;
@@ -347,7 +748,23 @@ function drawAsteroids(ctx, world, camX, camY, zoom) {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
+    ctx.fillStyle = '#9a8f7a';
     ctx.fill();
+    // Cel shadow: flat dark half, hard edge.
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#5d564a';
+    ctx.beginPath();
+    ctx.arc(sx + a.r * 0.35 * zoom, sy + a.r * 0.3 * zoom, a.r * 0.9 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    // Craters: small inked circles.
+    ctx.fillStyle = '#6d6355';
+    ctx.beginPath();
+    ctx.arc(sx - a.r * 0.2 * zoom, sy - a.r * 0.15 * zoom, a.r * 0.22 * zoom, 0, Math.PI * 2);
+    ctx.arc(sx + a.r * 0.3 * zoom, sy - a.r * 0.4 * zoom, a.r * 0.16 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    inkStroke(ctx, 2);
     ctx.stroke();
   }
 }
@@ -356,80 +773,119 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   const ship = world.ship;
   const sx = (ship.x - camX) * zoom + VIEW_W / 2;
   const sy = (ship.y - camY) * zoom + VIEW_H / 2;
+  // Manga speed lines while thrusting (and a faint trail at speed).
+  const speed = Math.hypot(ship.vx, ship.vy);
   if (input.thrust && ship.fuel > 0 && world.phase === 'playing') {
+    speedLines(ctx, sx, sy, ship.angle, 46, 5, 'rgba(255, 255, 255, 0.75)', 2.5);
+  } else if (speed > 160 && world.phase === 'playing') {
+    const trailAngle = Math.atan2(ship.vy, ship.vx);
+    speedLines(ctx, sx, sy, trailAngle, 30, 3, 'rgba(255, 255, 255, 0.3)', 2);
+  }
+  if (input.thrust && ship.fuel > 0 && world.phase === 'playing') {
+    // Cel flame: flat orange triangle + yellow core, ink outline.
     const flame = 16 + Math.random() * 10;
-    ctx.fillStyle = 'rgba(255, 150, 60, 0.9)';
-    ctx.beginPath();
-    ctx.moveTo(sx - Math.cos(ship.angle) * 14 * zoom, sy - Math.sin(ship.angle) * 14 * zoom);
     const fx = sx - Math.cos(ship.angle) * (14 + flame) * zoom;
     const fy = sy - Math.sin(ship.angle) * (14 + flame) * zoom;
-    ctx.lineTo(fx + Math.cos(ship.angle + Math.PI / 2) * 5 * zoom, fy + Math.sin(ship.angle + Math.PI / 2) * 5 * zoom);
-    ctx.lineTo(fx + Math.cos(ship.angle - Math.PI / 2) * 5 * zoom, fy + Math.sin(ship.angle - Math.PI / 2) * 5 * zoom);
+    ctx.fillStyle = '#ff7847';
+    ctx.beginPath();
+    ctx.moveTo(sx - Math.cos(ship.angle) * 14 * zoom, sy - Math.sin(ship.angle) * 14 * zoom);
+    ctx.lineTo(fx + Math.cos(ship.angle + Math.PI / 2) * 6 * zoom, fy + Math.sin(ship.angle + Math.PI / 2) * 6 * zoom);
+    ctx.lineTo(fx + Math.cos(ship.angle - Math.PI / 2) * 6 * zoom, fy + Math.sin(ship.angle - Math.PI / 2) * 6 * zoom);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.moveTo(sx - Math.cos(ship.angle) * 14 * zoom, sy - Math.sin(ship.angle) * 14 * zoom);
+    ctx.lineTo(fx * 0.6 + sx * 0.4 + Math.cos(ship.angle + Math.PI / 2) * 3 * zoom, fy * 0.6 + sy * 0.4 + Math.sin(ship.angle + Math.PI / 2) * 3 * zoom);
+    ctx.lineTo(fx * 0.6 + sx * 0.4 + Math.cos(ship.angle - Math.PI / 2) * 3 * zoom, fy * 0.6 + sy * 0.4 + Math.sin(ship.angle - Math.PI / 2) * 3 * zoom);
     ctx.closePath();
     ctx.fill();
   }
-  // Bigger, detailed survey ship: dart hull, swept wings, cockpit, antenna.
+  // NEW manga survey ship: long sleek dart, teal-and-white livery, big
+  // orange canopy, swept fins with stripes, thick ink outline throughout.
   ctx.save();
   ctx.translate(sx, sy);
   ctx.rotate(ship.angle);
-  ctx.fillStyle = '#e8eeff';
-  ctx.strokeStyle = '#5d7fa3';
-  ctx.lineWidth = 1.5;
+  // Fins first (behind the hull).
+  ctx.fillStyle = '#2a7a72';
   ctx.beginPath();
-  ctx.moveTo(22 * zoom, 0);
-  ctx.lineTo(-12 * zoom, 13 * zoom);
-  ctx.lineTo(-6 * zoom, 0);
-  ctx.lineTo(-12 * zoom, -13 * zoom);
+  ctx.moveTo(-4 * zoom, 5 * zoom);
+  ctx.lineTo(-20 * zoom, 20 * zoom);
+  ctx.lineTo(-14 * zoom, 4 * zoom);
+  ctx.closePath();
+  ctx.fill();
+  inkStroke(ctx, 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-4 * zoom, -5 * zoom);
+  ctx.lineTo(-20 * zoom, -20 * zoom);
+  ctx.lineTo(-14 * zoom, -4 * zoom);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  // Wings.
-  ctx.fillStyle = '#8fa8e8';
+  // Hull: white dart with a teal belly stripe.
+  ctx.fillStyle = '#f4f6ff';
   ctx.beginPath();
-  ctx.moveTo(-2 * zoom, 6 * zoom);
-  ctx.lineTo(-14 * zoom, 16 * zoom);
-  ctx.lineTo(-10 * zoom, 4 * zoom);
+  ctx.moveTo(26 * zoom, 0);
+  ctx.lineTo(-14 * zoom, 12 * zoom);
+  ctx.lineTo(-8 * zoom, 0);
+  ctx.lineTo(-14 * zoom, -12 * zoom);
   ctx.closePath();
   ctx.fill();
+  inkStroke(ctx, 2.5);
+  ctx.stroke();
+  ctx.fillStyle = '#4fc4b8';
   ctx.beginPath();
-  ctx.moveTo(-2 * zoom, -6 * zoom);
-  ctx.lineTo(-14 * zoom, -16 * zoom);
-  ctx.lineTo(-10 * zoom, -4 * zoom);
+  ctx.moveTo(20 * zoom, 0);
+  ctx.lineTo(-10 * zoom, 7 * zoom);
+  ctx.lineTo(-8 * zoom, 0);
+  ctx.lineTo(-10 * zoom, -7 * zoom);
   ctx.closePath();
   ctx.fill();
-  // Cockpit + chart light.
+  // Big manga canopy: orange, with a white shine slash.
   ctx.fillStyle = '#ff7847';
   ctx.beginPath();
-  ctx.arc(8 * zoom, 0, 4.5 * zoom, 0, Math.PI * 2);
+  ctx.ellipse(10 * zoom, 0, 7 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
+  inkStroke(ctx, 1.8);
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(7 * zoom, -2.5 * zoom);
+  ctx.lineTo(13 * zoom, 1.5 * zoom);
+  ctx.stroke();
+  // Gold nose light.
   ctx.fillStyle = '#f0d47a';
   ctx.beginPath();
-  ctx.arc(-8 * zoom, 0, 2.5 * zoom, 0, Math.PI * 2);
+  ctx.arc(24 * zoom, 0, 2.5 * zoom, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-  // Lantern Bees: escort drones in a wedge behind the ship.
+  // Gold YOU marker ring: this ship is unmistakably the player's.
+  ctx.strokeStyle = '#f0d47a';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  ctx.arc(sx, sy, 34, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Lantern Bees: little manga drones — gold discs with wings.
   for (let i = 0; i < (world.drones || 0); i++) {
     const off = (i - ((world.drones || 1) - 1) / 2) * 26;
-    const bx = sx - Math.cos(ship.angle) * 30 * zoom + Math.cos(ship.angle + Math.PI / 2) * off * zoom;
-    const by = sy - Math.sin(ship.angle) * 30 * zoom + Math.sin(ship.angle + Math.PI / 2) * off * zoom;
-    ctx.fillStyle = '#f0d47a';
+    const bx = sx - Math.cos(ship.angle) * 34 * zoom + Math.cos(ship.angle + Math.PI / 2) * off * zoom;
+    const by = sy - Math.sin(ship.angle) * 34 * zoom + Math.sin(ship.angle + Math.PI / 2) * off * zoom;
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(bx, by, 5 * zoom, 0, Math.PI * 2);
+    ctx.ellipse(bx, by - 5 * zoom, 4 * zoom, 2 * zoom, -0.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#8a7a3a';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    celDisc(ctx, bx, by, 5 * zoom, '#f0d47a', '#b89a3a', '#fff0a8', 1.5);
   }
-  ctx.fillStyle = '#e8eeff';
-  ctx.font = 'bold 11px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillText('SS LUMEN', sx, sy + 22);
+  mangaText(ctx, 'SS LUMEN ★ YOU', sx, sy + 46, 12, '#ffe9a8', 'center');
   if (world.mouseTarget) {
     const tx = (world.mouseTarget.x - camX) * zoom + VIEW_W / 2;
     const ty = (world.mouseTarget.y - camY) * zoom + VIEW_H / 2;
-    ctx.strokeStyle = 'rgba(143, 232, 221, 0.8)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(143, 232, 221, 0.9)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(tx, ty, 10, 0, Math.PI * 2);
     ctx.stroke();
@@ -449,23 +905,19 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
     const px = (p.x - camX) * zoom + VIEW_W / 2;
     const py = (p.y - camY) * zoom + VIEW_H / 2;
     const rr = (p.size + SCAN_RANGE_PAD * 0.45) * zoom;
-    ctx.strokeStyle = 'rgba(143, 232, 221, 0.7)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(143, 232, 221, 0.8)';
+    ctx.lineWidth = 2.5;
     ctx.setLineDash([8, 6]);
     ctx.beginPath();
     ctx.arc(px, py, rr, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = '#8fe8dd';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.arc(px, py, rr + 8, -Math.PI / 2, -Math.PI / 2 + world.scan.progress * Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#8fe8dd';
-    ctx.font = 'bold 15px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(`SCANNING ${p.name} ${Math.floor(world.scan.progress * 100)}%`, px, py - rr - 14);
+    mangaText(ctx, `SCANNING ${p.name} ${Math.floor(world.scan.progress * 100)}%`, px, py - rr - 16, 15, '#8fe8dd', 'center');
   }
   for (const pt of world.fx) {
     const px = (pt.x - camX) * zoom + VIEW_W / 2;
@@ -479,48 +931,100 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   ctx.globalAlpha = 1;
 }
 
-function drawCrewFace(ctx, x, y, mood) {
-  // Code-drawn mood face: bright = smile, steady = flat, low = frown.
-  ctx.fillStyle = '#e8d8a8';
+function drawCrewFace(ctx, x, y, mood, color) {
+  // Manga face: round face, big anime eyes (white + iris + shine dot),
+  // a hair tuft in the crew colour, and an emotion mark:
+  // bright = star sparkle + smile, steady = flat mouth, low = sweat drop.
+  ctx.fillStyle = '#ffe8c8';
   ctx.beginPath();
   ctx.arc(x, y, 9, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#101018';
+  inkStroke(ctx, 1.5);
+  ctx.stroke();
+  // Hair tuft.
+  ctx.fillStyle = color || '#8fa8e8';
   ctx.beginPath();
-  ctx.arc(x - 3.5, y - 2, 1.4, 0, Math.PI * 2);
-  ctx.arc(x + 3.5, y - 2, 1.4, 0, Math.PI * 2);
+  ctx.moveTo(x - 9, y - 3);
+  ctx.quadraticCurveTo(x - 6, y - 12, x, y - 9);
+  ctx.quadraticCurveTo(x + 6, y - 12, x + 9, y - 3);
+  ctx.quadraticCurveTo(x + 4, y - 6, x, y - 6);
+  ctx.quadraticCurveTo(x - 4, y - 6, x - 9, y - 3);
   ctx.fill();
-  ctx.strokeStyle = '#101018';
+  // Big eyes.
+  for (const ex of [-3.5, 3.5]) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(x + ex, y - 1, 2.4, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#14101f';
+    ctx.beginPath();
+    ctx.arc(x + ex, y - 0.5, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x + ex + 0.6, y - 1.6, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Mouth by mood.
+  ctx.strokeStyle = '#14101f';
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  if (mood === 2) ctx.arc(x, y + 1, 4.5, 0.15 * Math.PI, 0.85 * Math.PI);
-  else if (mood === 0) ctx.arc(x, y + 7, 4.5, 1.15 * Math.PI, 1.85 * Math.PI);
-  else { ctx.moveTo(x - 4, y + 4); ctx.lineTo(x + 4, y + 4); }
+  if (mood === 2) ctx.arc(x, y + 2, 3.5, 0.15 * Math.PI, 0.85 * Math.PI);
+  else if (mood === 0) ctx.arc(x, y + 7, 3.5, 1.15 * Math.PI, 1.85 * Math.PI);
+  else { ctx.moveTo(x - 3, y + 4.5); ctx.lineTo(x + 3, y + 4.5); }
   ctx.stroke();
+  if (mood === 2) {
+    // Star sparkle of joy.
+    starburst(ctx, x + 11, y - 9, 4, 4, '#f0d47a', false);
+  } else if (mood === 0) {
+    // Sweat drop.
+    ctx.fillStyle = '#7fd4ff';
+    ctx.beginPath();
+    ctx.moveTo(x + 11, y - 11);
+    ctx.quadraticCurveTo(x + 14, y - 6, x + 11, y - 4);
+    ctx.quadraticCurveTo(x + 8, y - 6, x + 11, y - 11);
+    ctx.fill();
+  }
 }
 
 
 function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
   const up = entry?.up === true;
   const cost = card.cost;
-  ctx.fillStyle = selected ? 'rgba(240,212,122,0.22)' : 'rgba(8,12,24,0.85)';
+  // Cream manga card, thick ink border, rarity band on top.
+  ctx.fillStyle = selected ? '#fff3c4' : '#fdf6e3';
   roundRect(ctx, x, y, w, h, 8);
   ctx.fill();
-  ctx.strokeStyle = RARITY_COLOR[card.rarity] || '#c8d4ff';
-  ctx.lineWidth = selected ? 3 : 1.5;
+  ctx.fillStyle = RARITY_COLOR[card.rarity] || '#c8d4ff';
+  ctx.beginPath();
+  ctx.moveTo(x, y + 26);
+  ctx.lineTo(x + w, y + 26);
+  ctx.lineTo(x + w, y + 8);
+  ctx.lineTo(x, y + 8);
+  ctx.closePath();
+  ctx.fill();
+  inkStroke(ctx, selected ? 3.5 : 2.5);
   ctx.stroke();
-  ctx.fillStyle = '#7fd4ff';
-  ctx.font = 'bold 15px monospace';
-  ctx.textAlign = 'left';
+  // Cost starburst.
+  starburst(ctx, x + 16, y + 16, 11, 5, '#14101f', false);
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`⚡${cost}`, x + 8, y + 14);
-  ctx.fillStyle = RARITY_COLOR[card.rarity] || '#e8eeff';
+  ctx.fillText(`${cost}`, x + 16, y + 16);
+  // Icon medallion: cel disc with the card icon.
+  celDisc(ctx, x + w - 26, y + 40, 15, '#e8f4ff', '#8fa8e8', '#ffffff', 2);
+  ctx.fillStyle = '#14101f';
+  ctx.font = 'bold 15px monospace';
+  ctx.fillText(card.icon, x + w - 26, y + 40);
+  ctx.fillStyle = '#14101f';
   ctx.font = 'bold 13px monospace';
-  ctx.fillText(`${card.icon} ${card.name}${up ? '+' : ''}`, x + 8, y + 36);
-  ctx.fillStyle = '#c8d4ff';
+  ctx.textAlign = 'left';
+  ctx.fillText(`${card.name}${up ? '+' : ''}`, x + 8, y + 44);
+  ctx.fillStyle = '#5d5a6a';
   ctx.font = '11px monospace';
-  ctx.fillText(`${card.type} · ${card.rarity}`, x + 8, y + 54);
-  ctx.fillStyle = '#dfe8ff';
+  ctx.fillText(`${card.type} · ${card.rarity}`, x + 8, y + 62);
+  ctx.fillStyle = '#2a2438';
   ctx.font = '11px monospace';
   const words = card.desc.split(' ');
   const lines = [''];
@@ -530,9 +1034,9 @@ function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
     else if (cur.length + 1 + word.length <= 22) lines[lines.length - 1] = `${cur} ${word}`;
     else lines.push(word);
   }
-  lines.slice(0, 2).forEach((line, i) => ctx.fillText(line, x + 8, y + 72 + i * 14));
+  lines.slice(0, 2).forEach((line, i) => ctx.fillText(line, x + 8, y + 80 + i * 14));
   if (index !== null && index !== undefined) {
-    ctx.fillStyle = '#8fe8dd';
+    ctx.fillStyle = '#2a7a72';
     ctx.font = 'bold 12px monospace';
     ctx.fillText(`[${index + 1}]`, x + w - 26, y + 14);
   }
@@ -573,8 +1077,8 @@ function drawEncounter(ctx, world) {
   ctx.fillStyle = 'rgba(5,8,18,0.95)';
   roundRect(ctx, px, py, 980, 180, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,107,94,0.7)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ff6b5e';
+  ctx.lineWidth = 3;
   ctx.stroke();
   ctx.fillStyle = '#ff6b5e';
   ctx.font = 'bold 26px monospace';
@@ -632,8 +1136,7 @@ function drawCardsView(ctx, world) {
   ctx.fillStyle = 'rgba(5,8,18,0.96)';
   roundRect(ctx, px, py, pw, ph, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(143,232,221,0.6)';
-  ctx.lineWidth = 2;
+  inkStroke(ctx, 3);
   ctx.stroke();
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 22px monospace';
@@ -691,17 +1194,18 @@ function drawFx(ctx, world, camX, camY, zoom) {
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  // Floating texts (gains, damage, level-ups, job rewards).
+  // Floating texts (gains, damage, level-ups, job rewards): ink-outlined
+  // manga lettering; damage numbers ride a red starburst ("WHAM!").
   for (const t of world.fxText) {
     const sx = (t.x - camX) * zoom + VIEW_W / 2;
     const sy = (t.y - camY) * zoom + VIEW_H / 2;
     const alpha = Math.max(0, 1 - t.life / t.maxLife);
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = t.color;
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(t.text, sx, sy);
+    if (/^-\d/.test(t.text)) {
+      starburst(ctx, sx, sy, 30, 6, '#ff6b5e', true);
+      mangaText(ctx, 'WHAM!', sx, sy - 26, 13, '#ffe9a8', 'center');
+    }
+    mangaText(ctx, t.text, sx, sy, 14, t.color, 'center');
   }
   ctx.globalAlpha = 1;
   // Full-screen flash (hull hit, flare, Echo, win/lose).
@@ -729,14 +1233,259 @@ function drawFx(ctx, world, camX, camY, zoom) {
   }
 }
 
+
+// --- Ambient traffic + meteors + new celestial bodies ---
+function trafficPos(t, time) {
+  const a = t.angle + t.speed * time;
+  return { x: Math.cos(a) * t.orbit, y: Math.sin(a) * t.orbit, angle: a + (t.speed >= 0 ? Math.PI / 2 : -Math.PI / 2) };
+}
+
+function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = 0.8;
+  if (kind === 'liner') {
+    ctx.fillStyle = '#e8eeff';
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(-size, size * 0.28);
+    ctx.lineTo(-size * 0.7, 0);
+    ctx.lineTo(-size, -size * 0.28);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 2);
+    ctx.stroke();
+    ctx.fillStyle = '#f0d47a';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(-size * 0.4 + i * size * 0.3, 0, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'freighter') {
+    ctx.fillStyle = '#c9b48a';
+    ctx.fillRect(-size, -size * 0.3, size * 2, size * 0.6);
+    inkStroke(ctx, 2);
+    ctx.strokeRect(-size, -size * 0.3, size * 2, size * 0.6);
+    ctx.fillStyle = '#e85d3c';
+    ctx.fillRect(-size * 0.5, -size * 0.3, size * 0.4, size * 0.6);
+    ctx.fillStyle = '#4fc4b8';
+    ctx.fillRect(size * 0.1, -size * 0.3, size * 0.4, size * 0.6);
+    ctx.fillStyle = '#f0d47a';
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(size * 0.7, size * 0.25);
+    ctx.lineTo(size * 0.7, -size * 0.25);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 2);
+    ctx.stroke();
+  } else if (kind === 'warship') {
+    ctx.fillStyle = '#5d5a6a';
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(size * 0.4, size * 0.3);
+    ctx.lineTo(-size * 0.8, size * 0.35);
+    ctx.lineTo(-size, 0);
+    ctx.lineTo(-size * 0.8, -size * 0.35);
+    ctx.lineTo(size * 0.4, -size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ff6b5e';
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.3);
+    ctx.lineTo(size * 0.3, 0);
+    ctx.lineTo(0, size * 0.3);
+    ctx.closePath();
+    ctx.fill();
+  } else { // patrol
+    ctx.fillStyle = '#8fd4ff';
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(-size * 0.7, size * 0.5);
+    ctx.lineTo(-size * 0.4, 0);
+    ctx.lineTo(-size * 0.7, -size * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+function drawTraffic(ctx, world, camX, camY, zoom) {
+  for (const t of world.traffic) {
+    const pos = trafficPos(t, world.time);
+    const sx = (pos.x - camX) * zoom + VIEW_W / 2;
+    const sy = (pos.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -80 || sx > VIEW_W + 80 || sy < -80 || sy > VIEW_H + 80) continue;
+    // Faint trail behind each ship: the system feels busy.
+    ctx.strokeStyle = 'rgba(232, 238, 255, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sx - Math.cos(pos.angle) * t.size * 1.6, sy - Math.sin(pos.angle) * t.size * 1.6);
+    ctx.lineTo(sx - Math.cos(pos.angle) * t.size * 3.2, sy - Math.sin(pos.angle) * t.size * 3.2);
+    ctx.stroke();
+    drawTrafficShip(ctx, sx, sy, pos.angle, t.kind, t.size * zoom * 0.8, zoom);
+  }
+}
+
+function meteorPos(m, time) {
+  const u = (((time * m.speed + m.offset * 1000) % (m.period * 1000)) / (m.period * 1000));
+  const travel = (u - 0.5) * 2400;
+  return {
+    x: m.cx + Math.cos(m.angle) * travel,
+    y: m.cy + Math.sin(m.angle) * travel,
+    angle: m.angle,
+  };
+}
+
+function drawMeteors(ctx, world, camX, camY, zoom) {
+  for (const m of world.meteors) {
+    const pos = meteorPos(m, world.time);
+    const sx = (pos.x - camX) * zoom + VIEW_W / 2;
+    const sy = (pos.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -160 || sx > VIEW_W + 160 || sy < -160 || sy > VIEW_H + 160) continue;
+    const tx = sx - Math.cos(pos.angle) * m.len * zoom;
+    const ty = sy - Math.sin(pos.angle) * m.len * zoom;
+    ctx.strokeStyle = '#ffd94d';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(tx - Math.cos(pos.angle) * 30, ty - Math.sin(pos.angle) * 30);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawBlackHole(ctx, world, camX, camY, zoom) {
+  const bh = world.blackhole;
+  const sx = (bh.x - camX) * zoom + VIEW_W / 2;
+  const sy = (bh.y - camY) * zoom + VIEW_H / 2;
+  const r = bh.size * zoom;
+  if (sx < -r - 340 || sx > VIEW_W + r + 340 || sy < -r - 340 || sy > VIEW_H + r + 340) return;
+  // Danger ring: the pull range, dashed red.
+  ctx.strokeStyle = 'rgba(255, 80, 50, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(sx, sy, BLACKHOLE.pullRange * zoom, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Accretion disc: flat orange ellipse + yellow inner ellipse, ink edges.
+  ctx.fillStyle = '#ff9a2a';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, r * 1.7, r * 0.55, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  inkStroke(ctx, 2.5);
+  ctx.stroke();
+  ctx.fillStyle = '#ffd94d';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, r * 1.25, r * 0.4, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  // Light-bending arcs above and below the hole.
+  ctx.strokeStyle = 'rgba(255, 217, 77, 0.8)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(sx, sy - r * 0.4, r * 1.1, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(sx, sy + r * 0.4, r * 1.1, Math.PI * 0.15, Math.PI * 0.85);
+  ctx.stroke();
+  // The hole itself: flat black disc, ink outline, tiny white rim.
+  ctx.fillStyle = '#000000';
+  ctx.beginPath();
+  ctx.arc(sx, sy, r * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  mangaText(ctx, 'VOID MAW — BLACK HOLE — KEEP CLEAR', sx, sy + r * 1.9, 13, '#ff6b5e', 'center');
+}
+
+function drawPulsar(ctx, world, camX, camY, zoom) {
+  const ps = world.pulsar;
+  const sx = (ps.x - camX) * zoom + VIEW_W / 2;
+  const sy = (ps.y - camY) * zoom + VIEW_H / 2;
+  const r = ps.size * zoom;
+  if (sx < -600 || sx > VIEW_W + 600 || sy < -600 || sy > VIEW_H + 600) return;
+  // Twin beams sweep with the mission clock (deterministic).
+  const beamAngle = world.time * PULSAR.beamSpeed;
+  for (const dir of [beamAngle, beamAngle + Math.PI]) {
+    ctx.fillStyle = 'rgba(168, 232, 240, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + Math.cos(dir - 0.05) * PULSAR.beamLen * zoom, sy + Math.sin(dir - 0.05) * PULSAR.beamLen * zoom);
+    ctx.lineTo(sx + Math.cos(dir + 0.05) * PULSAR.beamLen * zoom, sy + Math.sin(dir + 0.05) * PULSAR.beamLen * zoom);
+    ctx.closePath();
+    ctx.fill();
+  }
+  celDisc(ctx, sx, sy, r, '#e8f4ff', '#5d7fd4', '#ffffff', 3);
+  starburst(ctx, sx, sy, r * 1.8, 4, 'rgba(255, 255, 255, 0.5)', false);
+  mangaText(ctx, 'LANTERN STAR — PULSAR — BEAMS BURN', sx, sy + r + 16, 12, '#a8e8f0', 'center');
+}
+
+function drawScannables(ctx, world, camX, camY, zoom) {
+  for (const b of world.scannables) {
+    const sx = (b.x - camX) * zoom + VIEW_W / 2;
+    const sy = (b.y - camY) * zoom + VIEW_H / 2;
+    const r = b.size * zoom;
+    if (sx < -r - 160 || sx > VIEW_W + r + 160 || sy < -r - 160 || sy > VIEW_H + r + 160) continue;
+    if (b.id === 'hulk') {
+      // Derelict hulk: a broken freighter — hull in two pieces, blinking light.
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(0.5);
+      ctx.fillStyle = '#8a8fa8';
+      ctx.fillRect(-r * 1.4, -r * 0.4, r * 1.1, r * 0.8);
+      ctx.fillRect(r * 0.3, -r * 0.4, r * 1.1, r * 0.8);
+      inkStroke(ctx, 2);
+      ctx.strokeRect(-r * 1.4, -r * 0.4, r * 1.1, r * 0.8);
+      ctx.strokeRect(r * 0.3, -r * 0.4, r * 1.1, r * 0.8);
+      ctx.fillStyle = '#ff6b5e';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      celDisc(ctx, sx, sy, r, b.color, b.dark, b.accent, 2.5);
+      if (b.id === 'moon') {
+        ctx.fillStyle = b.dark;
+        for (const [dx, dy, cr] of [[-0.3, -0.2, 0.2], [0.25, 0.3, 0.16], [0.4, -0.3, 0.12]]) {
+          ctx.beginPath();
+          ctx.arc(sx + dx * r, sy + dy * r, cr * r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    if (b.surveyed) {
+      mangaText(ctx, `✓ ${b.name}`, sx, sy - r - 14, 12, '#8fe8dd', 'center');
+    } else {
+      mangaText(ctx, `${b.name} — ${b.kind}`, sx, sy + r + 14, 12, '#e8eeff', 'center');
+    }
+  }
+}
+
 function drawHud(ctx, world) {
   // Three-row top bar: row 1 title/objective + fuel/hull, row 2 all seven
   // resources + credits / score / sol / Echoes / discoveries / worlds,
   // row 3 crew faces + market ticker + drones + pulse.
   ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
   ctx.fillRect(0, 0, VIEW_W, 100);
-  ctx.fillStyle = 'rgba(140, 170, 255, 0.25)';
-  ctx.fillRect(0, 100, VIEW_W, 1);
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 100, VIEW_W, 2);
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -795,7 +1544,7 @@ function drawHud(ctx, world) {
   ctx.fillText('CREW', cx, 90);
   cx += 46;
   for (const c of CREW) {
-    drawCrewFace(ctx, cx + 9, 90, crewMood(world, c.key));
+    drawCrewFace(ctx, cx + 9, 90, crewMood(world, c.key), { ilya: '#7fd4ff', bex: '#ffb347', mara: '#b5e89a' }[c.key]);
     ctx.fillStyle = '#e8eeff';
     ctx.fillText(`${c.name} Lv${crewLevel(world, c.key)}`, cx + 22, 90);
     cx += 108;
@@ -830,7 +1579,7 @@ function drawHud(ctx, world) {
     ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
     roundRect(ctx, (VIEW_W - w) / 2, 132, w, 30, 6);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(143, 232, 221, 0.6)';
+    inkStroke(ctx, 2.5);
     ctx.stroke();
     ctx.fillStyle = '#8fe8dd';
     ctx.textAlign = 'center';
@@ -843,7 +1592,7 @@ function drawHud(ctx, world) {
     ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
     roundRect(ctx, 14, y, 980, 44, 8);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
+    inkStroke(ctx, 2.5);
     ctx.stroke();
     ctx.fillStyle = '#8fe8dd';
     ctx.font = 'bold 12px monospace';
@@ -884,7 +1633,7 @@ function drawLog(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
   roundRect(ctx, x, y, w, h, 8);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(140, 170, 255, 0.3)';
+  inkStroke(ctx, 2.5);
   ctx.stroke();
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 12px monospace';
@@ -905,7 +1654,7 @@ function drawLog(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
   roundRect(ctx, x, cy, w, 52, 8);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(240, 212, 122, 0.35)';
+  inkStroke(ctx, 2.5);
   ctx.stroke();
   ctx.fillStyle = '#f0d47a';
   ctx.font = 'bold 12px monospace';
@@ -918,7 +1667,7 @@ function drawLog(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
   roundRect(ctx, x, jy, w, 76, 8);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(140, 170, 255, 0.3)';
+  inkStroke(ctx, 2.5);
   ctx.stroke();
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 12px monospace';
@@ -962,8 +1711,7 @@ function drawEvent(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.92)';
   roundRect(ctx, px, py, panelW, panelH, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(240, 212, 122, 0.6)';
-  ctx.lineWidth = 2;
+  inkStroke(ctx, 3);
   ctx.stroke();
   ctx.fillStyle = '#f0d47a';
   ctx.font = 'bold 24px monospace';
@@ -1005,17 +1753,17 @@ function drawMap(ctx, world) {
   ctx.fillStyle = '#03050c';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const cx = VIEW_W / 2;
-  const cy = VIEW_H / 2 + 10;
-  const scale = 0.125; // whole system (radius ~2600) fits
+  const cy = VIEW_H / 2 - 5;
+  const scale = 0.105; // whole system (radius ~3500) fits
   const toMap = (x, y) => [cx + x * scale, cy + y * scale];
 
   ctx.fillStyle = '#e8eeff';
   ctx.font = 'bold 20px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('SYSTEM MAP — LUMEN DRIFT', cx, 44);
+  ctx.fillText('SYSTEM MAP — LUMEN DRIFT', cx, 36);
   ctx.font = '13px monospace';
   ctx.fillStyle = '#c8d4ff';
-  ctx.fillText('Twenty worlds · two asteroid belts · drift mines · one station · ♪ = Echo · ☄ = Comet Moth · press M to return', cx, 68);
+  ctx.fillText('Twenty worlds · two asteroid belts · drift mines · one station · ♪ = Echo · ☄ = Comet Moth · ● = black hole · ✦ = pulsar · press M to return', cx, 56);
 
   const [sunX, sunY] = toMap(0, 0);
   const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 60);
@@ -1102,6 +1850,63 @@ function drawMap(ctx, world) {
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
   ctx.fillText('HOME STATION', stX + 12, stY - 2);
+  // Black hole, pulsar, twin sun, bonus surveyables, traffic — labelled.
+  const [bhX, bhY] = toMap(world.blackhole.x, world.blackhole.y);
+  ctx.fillStyle = '#000000';
+  ctx.beginPath();
+  ctx.arc(bhX, bhY, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ff9a2a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ff6b5e';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('● VOID MAW — BLACK HOLE (hazard)', bhX, bhY - 14);
+  const [psX, psY] = toMap(world.pulsar.x, world.pulsar.y);
+  ctx.strokeStyle = 'rgba(168, 232, 240, 0.7)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(psX - 20, psY);
+  ctx.lineTo(psX + 20, psY);
+  ctx.stroke();
+  ctx.fillStyle = '#a8e8f0';
+  ctx.beginPath();
+  ctx.arc(psX, psY, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('✦ LANTERN STAR — PULSAR (beam hazard)', psX - 10, psY + 4);
+  ctx.textAlign = 'left';
+  const [twX, twY] = toMap(world.twin.x, world.twin.y);
+  ctx.fillStyle = '#a8d4ff';
+  ctx.beginPath();
+  ctx.arc(twX, twY, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('TWIN SUN', twX, twY - 12);
+  ctx.textAlign = 'left';
+  for (const b of world.scannables) {
+    const [bx, by] = toMap(b.x, b.y);
+    ctx.fillStyle = b.surveyed ? '#8fe8dd' : '#e8eeff';
+    ctx.beginPath();
+    ctx.arc(bx, by, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '11px monospace';
+    ctx.fillText(`${b.surveyed ? '✓ ' : ''}${b.name} (bonus)`, bx + 7, by + 4);
+  }
+  for (const t of world.traffic) {
+    const tp = trafficPos(t, world.time);
+    const [tx, ty] = toMap(tp.x, tp.y);
+    ctx.fillStyle = 'rgba(232, 238, 255, 0.7)';
+    ctx.beginPath();
+    ctx.moveTo(tx + 5, ty);
+    ctx.lineTo(tx - 4, ty + 3);
+    ctx.lineTo(tx - 4, ty - 3);
+    ctx.closePath();
+    ctx.fill();
+  }
   // Return circle: how far you can still fly home on current fuel.
   const returnR = (world.ship.fuel / 100) * 1400 * scale;
   ctx.strokeStyle = 'rgba(143, 232, 221, 0.45)';
@@ -1154,8 +1959,7 @@ function drawMarket(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.94)';
   roundRect(ctx, px, py, panelW, panelH, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(240, 212, 122, 0.6)';
-  ctx.lineWidth = 2;
+  inkStroke(ctx, 3);
   ctx.stroke();
   ctx.fillStyle = '#f0d47a';
   ctx.font = 'bold 22px monospace';
@@ -1223,8 +2027,7 @@ function drawDraft(ctx, world) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.95)';
   roundRect(ctx, px, py, panelW, panelH, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(143, 232, 221, 0.7)';
-  ctx.lineWidth = 2;
+  inkStroke(ctx, 3);
   ctx.stroke();
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 24px monospace';
@@ -1278,8 +2081,10 @@ function overlay(ctx, title, lines, accent) {
   ctx.fillStyle = 'rgba(5, 8, 18, 0.85)';
   roundRect(ctx, panelX, 165, panelW, panelH, 12);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(140, 170, 255, 0.35)';
+  inkStroke(ctx, 3);
   ctx.stroke();
+  // Manga title burst behind the heading.
+  starburst(ctx, panelCx, 220, 40, 8, 'rgba(240, 212, 122, 0.15)', false);
   // Shrink the title until it fits inside the panel.
   let titleSize = 44;
   ctx.font = `bold ${titleSize}px monospace`;
@@ -1287,10 +2092,7 @@ function overlay(ctx, title, lines, accent) {
     titleSize -= 2;
     ctx.font = `bold ${titleSize}px monospace`;
   }
-  ctx.fillStyle = accent;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(title, panelCx, 220);
+  mangaText(ctx, title, panelCx, 220, titleSize, accent, 'center');
   ctx.fillStyle = '#dfe8ff';
   ctx.font = '16px monospace';
   wrapped.forEach((line, i) => {
@@ -1313,6 +2115,7 @@ export function render(ctx, world, input) {
 
   drawStarfield(ctx, world, camX, camY, zoom);
   drawSun(ctx, camX, camY, zoom);
+  drawTwinSun(ctx, world, camX, camY, zoom);
   for (const p of world.planets) drawOrbit(ctx, p.orbit, camX, camY, zoom);
   ctx.strokeStyle = 'rgba(168, 232, 240, 0.25)';
   ctx.lineWidth = 1;
@@ -1324,6 +2127,11 @@ export function render(ctx, world, input) {
   drawComet(ctx, world, camX, camY, zoom);
   drawMines(ctx, world, camX, camY, zoom);
   drawAsteroids(ctx, world, camX, camY, zoom);
+  drawBlackHole(ctx, world, camX, camY, zoom);
+  drawPulsar(ctx, world, camX, camY, zoom);
+  drawScannables(ctx, world, camX, camY, zoom);
+  drawTraffic(ctx, world, camX, camY, zoom);
+  drawMeteors(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
 
   if (world.phase === 'map') {
