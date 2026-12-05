@@ -8,8 +8,8 @@ import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld } from './world.js';
-import { playAlarm, playDiscovery, playHit, playWin } from './audio.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, buyUpgrade } from './world.js';
+import { playAlarm, playDiscovery, playHit, playScanTick, playWin } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
 const seed = Number(params.get('seed') ?? '1') || 1;
@@ -80,6 +80,12 @@ function frame(now) {
     lastScan = null;
   }
   if (pressed.launch && world.phase === 'title') launchWorld(world);
+  // Event choices win over upgrades: both ride on keys 1-4.
+  if (pressed.choice !== null && world.event !== null) {
+    if (chooseEvent(world, pressed.choice)) playDiscovery();
+  } else if (pressed.upgrade !== null && world.phase === 'playing') {
+    if (buyUpgrade(world, pressed.upgrade)) playDiscovery();
+  }
   if (pressed.pause && (world.phase === 'playing' || world.phase === 'paused')) {
     world.phase = world.phase === 'playing' ? 'paused' : 'playing';
   }
@@ -157,7 +163,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-1.0.0',
+  version: 'lumen-drift-2.0.0',
 };
 
 requestAnimationFrame(frame);

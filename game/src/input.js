@@ -1,12 +1,14 @@
-// Lumen Drift — keyboard and mouse. Held keys steer the ship; single presses
-// (E scan, M map, P pause, R restart, Enter launch) arrive as one-frame flags
-// the main loop consumes.
+// Lumen Drift v2 — keyboard and mouse. Held keys steer the ship; single presses
+// (E scan, M map, P pause, R restart, Enter launch, 1/2 event choices, 1-4
+// station upgrades) arrive as one-frame flags the main loop consumes.
 
 export function createInput(canvas) {
   const input = {
     left: false, right: false, thrust: false, brake: false,
     scanPressed: false, mapPressed: false, pausePressed: false,
     restartPressed: false, launchPressed: false,
+    choicePressed: null, // 0 or 1 while an event panel is open
+    upgradePressed: null, // 0..3 while docked at the station
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -29,6 +31,10 @@ export function createInput(canvas) {
     if (event.code === 'KeyP') input.pausePressed = true;
     if (event.code === 'KeyR') input.restartPressed = true;
     if (event.code === 'Enter') input.launchPressed = true;
+    if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
+    if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
+    if (event.code === 'Digit3') input.upgradePressed = 2;
+    if (event.code === 'Digit4') input.upgradePressed = 3;
     syncHeld();
   });
   window.addEventListener('keyup', (event) => {
@@ -62,11 +68,15 @@ export function consumePresses(input) {
     pause: input.pausePressed,
     restart: input.restartPressed,
     launch: input.launchPressed,
+    choice: input.choicePressed,
+    upgrade: input.upgradePressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
   input.pausePressed = false;
   input.restartPressed = false;
   input.launchPressed = false;
+  input.choicePressed = null;
+  input.upgradePressed = null;
   return pressed;
 }

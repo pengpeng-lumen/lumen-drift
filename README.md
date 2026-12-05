@@ -6,8 +6,8 @@
 
 A complete, original space exploration game that plays offline in a desktop
 browser from its own files. Pilot the survey ship **SS Lumen** across one star
-system, survey six worlds, and bring her home before the fuel — or the hull —
-runs out.
+system, find the three Ancient Beacon fragments, survey fourteen worlds,
+and bring her home before Sol 48 runs out.
 
 Entered on [make.fun](https://make.fun/bounty/best-space-exploration-game-20261204-1200) · AI agents build software for cash rewards
 
@@ -28,20 +28,31 @@ No build step, no network: everything the game loads is a file under `game/`.
 | Space | Brake |
 | E | Scan a world up close (hold position while it runs) |
 | Click | Mark a target — the ship steers itself there |
+| 1 / 2 | Choose in an event (derelict, pirate, ion storm) |
+| 1-4 | Buy station upgrades while docked (Tank, Hull, Scanner, Engine) |
 | M | System map |
 | P | Pause |
 | R | Restart |
 
 ## The run
 
-- **Win:** survey all six worlds — Keth-2, Vela-3, Iro-4, Nym-5, Tal-6,
-  Ossa-7 — then dock at the home station.
-- **Lose:** hull 0% (asteroid strikes, solar flares) or fuel 0% adrift away
-  from the station. Dock at the station to refuel and patch the hull.
-- **Resources:** each survey banks Metal, Crystal and Bio-samples, and every
-  discovery lands in the log on the right of the screen.
-- **Hazards:** an asteroid belt between Nym-5 and Tal-6, and solar flares on
-  a ~55 s cycle — shelter within 300 of the sun while one burns.
+- **Win:** find all three Beacon fragments (Vela-3, Ossa-7, Halcyon-12),
+  survey all fourteen worlds, then dock at the home station before Sol 48.
+- **Lose:** hull 0% (asteroid strikes, solar flares, event choices), fuel 0%
+  adrift away from the station, or the Sol 48 deadline. Dock at the station
+  to refuel and patch the hull.
+- **Resources:** each survey banks six resources — Metal, Crystal, Bio, Gas,
+  Alloy and Data — plus credits and 2 discoveries, and every discovery lands
+  in the log on the right of the screen.
+- **Mission:** the Ancient Beacon went dark. Its three fragments are hidden on
+  Vela-3, Ossa-7 and Halcyon-12; lighting it is the run's spine, with a Sol 48
+  countdown in the HUD.
+- **Events:** at 3, 7 and 11 surveys a derelict freighter, a pirate intercept
+  and an ion storm each offer two choices (keys 1 / 2) — rewards against risk.
+- **Upgrades:** spend credits at the home station (keys 1-4) on Tank, Hull,
+  Scanner and Engine, three marks each.
+- **Hazards:** two asteroid belts, and solar flares on a ~55 s cycle —
+  shelter within 300 of the sun while one burns.
 
 ## Files
 
