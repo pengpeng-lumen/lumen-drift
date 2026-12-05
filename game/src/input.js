@@ -7,8 +7,10 @@ export function createInput(canvas) {
     left: false, right: false, thrust: false, brake: false,
     scanPressed: false, mapPressed: false, pausePressed: false,
     restartPressed: false, launchPressed: false,
-    choicePressed: null, // 0 or 1 while an event panel is open
-    upgradePressed: null, // 0..3 while docked at the station
+    choicePressed: null, // 0, 1 or 2 while an event panel or draft is open
+    upgradePressed: null, // 0..6 while docked at the station (or selling in the market)
+    marketPressed: false, // T toggles the station market & rooms panel
+    pulsePressed: false, // F fires the one-per-run pulse
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -31,10 +33,15 @@ export function createInput(canvas) {
     if (event.code === 'KeyP') input.pausePressed = true;
     if (event.code === 'KeyR') input.restartPressed = true;
     if (event.code === 'Enter') input.launchPressed = true;
+    if (event.code === 'KeyT') input.marketPressed = true;
+    if (event.code === 'KeyF') input.pulsePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
-    if (event.code === 'Digit3') input.upgradePressed = 2;
+    if (event.code === 'Digit3') { input.choicePressed = 2; input.upgradePressed = 2; }
     if (event.code === 'Digit4') input.upgradePressed = 3;
+    if (event.code === 'Digit5') input.upgradePressed = 4;
+    if (event.code === 'Digit6') input.upgradePressed = 5;
+    if (event.code === 'Digit7') input.upgradePressed = 6;
     syncHeld();
   });
   window.addEventListener('keyup', (event) => {
@@ -70,6 +77,8 @@ export function consumePresses(input) {
     launch: input.launchPressed,
     choice: input.choicePressed,
     upgrade: input.upgradePressed,
+    market: input.marketPressed,
+    pulse: input.pulsePressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -78,5 +87,7 @@ export function consumePresses(input) {
   input.launchPressed = false;
   input.choicePressed = null;
   input.upgradePressed = null;
+  input.marketPressed = false;
+  input.pulsePressed = false;
   return pressed;
 }

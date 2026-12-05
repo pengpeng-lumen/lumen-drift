@@ -1,16 +1,19 @@
-// Lumen Drift v2 — the world: state, physics and rules. No DOM here, so the
+// Lumen Drift v3 — the world: state, physics and rules. No DOM here, so the
 // same module runs in the browser and under Node for logic tests.
-// A run: launch from the home station, survey all fourteen worlds, find the
-// three Ancient Beacon fragments, and bring the SS Lumen home before Sol 48.
-// Lose: hull 0 (asteroids, solar flares, events), fuel 0 adrift, or the deadline.
+// A run: launch from the home station, recover the nine Echoes of the First
+// Crew, survey all twenty worlds, and bring the First Chart home before
+// Sol 48. Lose: hull 0 (asteroids, mines, solar flares, events), fuel 0
+// adrift, or the deadline.
 
 import {
   ASTEROID_BELT_INNER, ASTEROID_BELT_OUTER, ASTEROID_COUNT,
   ASTEROID_BELT2_INNER, ASTEROID_BELT2_OUTER, ASTEROID2_COUNT,
   ASTEROID_HIT_COOLDOWN, ASTEROID_HIT_DAMAGE,
-  BEACON_FRAGMENTS_NEEDED, DISCOVERIES_MAX,
+  COMET_ORBIT, COMET_SIZE, COMET_YIELD, CREW_MAX_LEVEL, CREW_XP_PER_LEVEL,
+  DISCOVERIES_MAX, DRAFT_CARDS, ECHO_SHARDS_NEEDED, JOBS,
   EVENTS, FLARE_ACTIVE_TIME, FLARE_CYCLE, FLARE_DAMAGE, FLARE_FIRST_AT,
-  FLARE_SHIELD_RANGE, FLARE_WARN_TIME,
+  FLARE_SHIELD_RANGE, FLARE_WARN_TIME, MARKET_BASE, MINE_COUNT,
+  MINE_DAMAGE, MINE_TRIGGER_RANGE, RESOURCES,
   FUEL_BRAKE_DRAIN, FUEL_MAX, FUEL_THRUST_DRAIN,
   HULL_MAX, MISSION_DEADLINE, PLANETS, REFUEL_RATE, REPAIR_RATE,
   SCAN_FUEL_COST, SCAN_RANGE_PAD, SCAN_TIME, SOL_SECONDS,
@@ -23,23 +26,83 @@ import { mulberry32, range } from './random.js';
 export const PHASES = ['title', 'playing', 'map', 'paused', 'won', 'lost'];
 
 export function fuelMax(world) {
-  return FUEL_MAX + 25 * (world.upgrades.tank || 0);
+  return FUEL_MAX + 25 * (world.upgrades.tank || 0) + 15 * (world.mods?.fuel || 0);
 }
 export function hullMax(world) {
-  return HULL_MAX + 25 * (world.upgrades.hull || 0);
+  return HULL_MAX + 25 * (world.upgrades.hull || 0) + 15 * (world.mods?.hull || 0);
 }
 export function scanTime(world) {
-  return SCAN_TIME * Math.pow(0.8, world.upgrades.scanner || 0);
+  let t = SCAN_TIME * Math.pow(0.8, world.upgrades.scanner || 0)
+    * Math.pow(0.9, crewLevel(world, 'ilya') * moodMult(world, 'ilya'))
+    * Math.pow(0.85, world.mods?.scan || 0);
+  if (roomDoubled(world, 'lab', 'ilya')) t *= 0.9;
+  return t;
 }
 export function thrustPower(world) {
-  return SHIP_THRUST * (1 + 0.15 * (world.upgrades.engine || 0));
+  let p = SHIP_THRUST * (1 + 0.15 * (world.upgrades.engine || 0))
+    * (1 + 0.1 * (world.mods?.thrust || 0));
+  if (roomDoubled(world, 'workshop', 'bex')) p *= 1.15;
+  return p;
 }
 export function solOf(world) {
   return Math.floor(world.time / SOL_SECONDS) + 1;
 }
+export function crewLevel(world, key) {
+  return Math.min(CREW_MAX_LEVEL, Math.floor((world.crew[key]?.xp || 0) / CREW_XP_PER_LEVEL));
+}
+export function crewLevelTotal(world) {
+  return crewLevel(world, 'ilya') + crewLevel(world, 'bex') + crewLevel(world, 'mara');
+}
+// Market price for one unit of a resource this sol: drifts +/-30% by sol.
+export function marketPrice(world, key) {
+  const sol = solOf(world);
+  const drift = 1 + 0.3 * Math.sin(sol * 1.7 + key.length * 2.3);
+  const cargoBonus = 1 + 0.15 * (world.upgrades.cargo || 0);
+  return Math.max(1, Math.round(MARKET_BASE[key] * drift * cargoBonus));
+}
+export function upgradeCost(world, def, level) {
+  const bexOff = 1 - 0.1 * crewLevel(world, 'bex');
+  return Math.max(10, Math.round(def.costs[level] * bexOff));
+}
+export function scanRange(world) {
+  return SCAN_RANGE_PAD * (1 + 0.2 * (world.upgrades.lens || 0))
+    * (1 + 0.2 * (world.mods?.range || 0));
+}
+// Crew mood: 0 low, 1 steady, 2 bright. Driven by hull, fuel and rest.
+export function crewMood(world, key) {
+  if (world.ship.hull < 30 || world.ship.fuel < 20) return 0;
+  if (crewLevel(world, key) >= 2 && world.ship.hull >= 60) return 2;
+  return 1;
+}
+export function moodCause(world) {
+  if (world.ship.hull < 30) return 'hull low';
+  if (world.ship.fuel < 20) return 'fuel low';
+  if (nearStation(world)) return 'rested';
+  return 'all well';
+}
+export function moodMult(world, key) {
+  const m = crewMood(world, key);
+  return m === 0 ? 0.5 : m === 2 ? 1.5 : 1;
+}
+// Station rooms: Dock (tank+hull), Lab (scanner+lens), Workshop (engine+cargo),
+// Medbay (crew rest). Room level = highest upgrade level inside it.
+// A room's assigned crew (Ilya->Lab, Bex->Workshop, Mara->Medbay) doubles its
+// effect once that crew member has reached level 1.
+export function roomLevel(world, room) {
+  const u = world.upgrades;
+  if (room === 'dock') return Math.max(u.tank || 0, u.hull || 0);
+  if (room === 'lab') return Math.max(u.scanner || 0, u.lens || 0);
+  if (room === 'workshop') return Math.max(u.engine || 0, u.cargo || 0);
+  if (room === 'medbay') return u.medbay || 0;
+  return 0;
+}
+export function roomDoubled(world, room, crewKey) {
+  return roomLevel(world, room) >= 1 && crewLevel(world, crewKey) >= 1;
+}
 export function scoreOf(world) {
   return world.surveyedCount * 100 + world.discoveries * 25
-    + world.credits + world.fragments * 500
+    + world.credits + world.echoShards * 500 + crewLevelTotal(world) * 100
+    + (world.comet.surveyed ? 300 : 0)
     + (world.phase === 'won' ? 1000 : 0);
 }
 
@@ -73,10 +136,24 @@ export function createWorld(seed = 1) {
     asteroids: [],
     stars: [],
     nebulae: [],
-    resources: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 0 },
+    resources: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 0, ice: 0 },
     credits: 0,
-    fragments: 0,
+    echoShards: 0,
     discoveries: 0,
+    crew: { ilya: { xp: 0 }, bex: { xp: 0 }, mara: { xp: 0 } },
+    marketOpen: false,
+    clues: PLANETS.filter((p) => p.echo).map((p) => ({
+      id: p.id, world: p.name, text: p.lore, solved: false,
+    })),
+    jobs: JOBS.map((j) => ({ ...j, done: false, paid: false })),
+    draft: null, // { cards: [3 defs], forSurveys } while a choice is open
+    draftsDone: 0,
+    mods: { scan: 0, hull: 0, fuel: 0, range: 0, luck: 0, shield: 0, thrust: 0, ear: 0, bees: 0 },
+    drones: 0,
+    pulseLeft: 1,
+    outpost: null, // set by planting a relay on a fully surveyed world (see below)
+    bestRun: null,
+    comet: { id: 'comet', name: 'Comet Moth', kind: 'Comet tail', size: COMET_SIZE, angle: 0.8, orbit: COMET_ORBIT, x: 0, y: 0, surveyed: false, yield: { ...COMET_YIELD }, flavor: 'Comet tail', lore: '"Moth carries the mail we never sent." — First Crew, log 70' },
     surveyedCount: 0,
     log: [],
     scan: null, // { planet, progress }
@@ -87,18 +164,19 @@ export function createWorld(seed = 1) {
     shake: 0,
     stats: { scans: 0, hits: 0, events: 0 },
     mouseTarget: null, // {x, y} world point the player clicked
-    upgrades: { tank: 0, hull: 0, scanner: 0, engine: 0 },
+    upgrades: { tank: 0, hull: 0, scanner: 0, engine: 0, cargo: 0, lens: 0, medbay: 0 },
     event: null, // { def, } while a choice panel is open
     eventsDone: [],
+    mines: [],
   };
 
   // Starfield: three depths, fixed by the seed, spread wider than the system.
   for (let layer = 0; layer < 3; layer++) {
-    const count = [140, 110, 70][layer];
+    const count = [150, 120, 80][layer];
     for (let i = 0; i < count; i++) {
       world.stars.push({
-        x: range(rng, -2900, 2900),
-        y: range(rng, -2900, 2900),
+        x: range(rng, -3600, 3600),
+        y: range(rng, -3600, 3600),
         r: range(rng, 0.6, 1.4 + layer * 0.5),
         depth: 0.25 + layer * 0.3,
         twinkle: range(rng, 0.6, 2.2),
@@ -108,10 +186,10 @@ export function createWorld(seed = 1) {
   }
   // Nebula blobs: big soft colour fields, fixed by the seed.
   const nebulaColors = ['#2a1e5e', '#123a4d', '#4d1e33', '#1e3a2a', '#3a2a12', '#1e2a5e', '#4d1e5e', '#123a2a'];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     world.nebulae.push({
-      x: range(rng, -2400, 2400),
-      y: range(rng, -2400, 2400),
+      x: range(rng, -3000, 3000),
+      y: range(rng, -3000, 3000),
       r: range(rng, 380, 720),
       color: nebulaColors[i % nebulaColors.length],
     });
@@ -134,6 +212,18 @@ export function createWorld(seed = 1) {
   };
   makeBelt(ASTEROID_BELT_INNER, ASTEROID_BELT_OUTER, ASTEROID_COUNT);
   makeBelt(ASTEROID_BELT2_INNER, ASTEROID_BELT2_OUTER, ASTEROID2_COUNT);
+  // Drift mines: old ordnance, seeded, in two quiet bands between the belts.
+  for (let i = 0; i < MINE_COUNT; i++) {
+    const angle = range(rng, 0, Math.PI * 2);
+    const radius = i % 2 === 0 ? range(rng, 1350, 1480) : range(rng, 2350, 2480);
+    world.mines.push({
+      x: Math.cos(angle) * radius, y: Math.sin(angle) * radius,
+      r: 12, armed: true, blink: range(rng, 0, Math.PI * 2),
+    });
+  }
+  // Comet Moth starts on its wide orbit.
+  world.comet.x = Math.cos(world.comet.angle) * COMET_ORBIT;
+  world.comet.y = Math.sin(world.comet.angle) * COMET_ORBIT;
   return world;
 }
 
@@ -172,21 +262,34 @@ export function nearStation(world) {
 }
 
 export function objectiveLine(world) {
-  if (world.phase === 'won') return 'Beacon lit — mission accomplished';
+  if (world.phase === 'won') return 'The First Chart replayed — mission accomplished';
   if (world.phase === 'lost') return 'Mission lost';
-  if (world.surveyedCount >= world.planets.length && world.fragments >= BEACON_FRAGMENTS_NEEDED) {
-    return 'All worlds surveyed — return to the home station';
+  if (world.surveyedCount >= world.planets.length && world.echoShards >= ECHO_SHARDS_NEEDED) {
+    return 'Chart complete — return to the home station';
   }
-  if (world.fragments < BEACON_FRAGMENTS_NEEDED) {
-    return `Find the Ancient Beacon — ${world.fragments}/${BEACON_FRAGMENTS_NEEDED} fragments · ${world.surveyedCount}/14 worlds`;
+  if (world.echoShards < ECHO_SHARDS_NEEDED) {
+    return `Recover the Echoes — ${world.echoShards}/${ECHO_SHARDS_NEEDED} Echoes · ${world.surveyedCount}/20 worlds`;
   }
   const next = world.planets.find((p) => !p.surveyed);
-  return `Survey ${next.name} — ${world.surveyedCount}/14 worlds done`;
+  return `Survey ${next.name} — ${world.surveyedCount}/20 worlds done`;
 }
 
 export function startScan(world) {
   if (world.phase !== 'playing' || world.scan !== null || world.event !== null) return false;
-  const near = nearestPlanet(world, SCAN_RANGE_PAD);
+  // Comet Moth is a moving target: if it is in range and unsurveyed, scan it.
+  if (!world.comet.surveyed) {
+    const cd = distance(world.ship.x, world.ship.y, world.comet.x, world.comet.y) - world.comet.size;
+    if (cd < scanRange(world)) {
+      if (world.ship.fuel < SCAN_FUEL_COST) {
+        showToast(world, 'Not enough fuel to scan — dock at the station');
+        return false;
+      }
+      world.ship.fuel -= SCAN_FUEL_COST;
+      world.scan = { planet: world.comet, progress: 0 };
+      return true;
+    }
+  }
+  const near = nearestPlanet(world, scanRange(world));
   if (near === null) return false;
   if (near.planet.surveyed) {
     showToast(world, `${near.planet.name} already surveyed`);
@@ -218,12 +321,16 @@ export function chooseEvent(world, choiceIndex) {
   const choice = world.event.def.choices[choiceIndex];
   if (!choice) return false;
   const eff = choice.effect;
-  if (eff === 'board') { world.credits += 30; world.discoveries += 2; world.ship.hull = Math.max(1, world.ship.hull - 6); }
-  if (eff === 'leave') { /* nothing */ }
-  if (eff === 'pay') { world.credits = Math.floor(world.credits * 0.75); }
-  if (eff === 'run') { world.ship.fuel = Math.max(0, world.ship.fuel - 15); }
-  if (eff === 'ride') { world.credits += 40; world.discoveries += 2; world.ship.hull = Math.max(1, world.ship.hull - 8); }
-  if (eff === 'hide') { world.time += SOL_SECONDS; }
+  if (eff === 'record') { world.credits += 40; world.discoveries += 2; world.ship.hull = Math.max(1, world.ship.hull - 4); }
+  if (eff === 'salvage') { world.credits += 20; world.resources.metal += 6; world.ship.hull = Math.max(1, world.ship.hull - 8); }
+  if (eff === 'aboard') { for (const k of ['ilya', 'bex', 'mara']) world.crew[k].xp += 1; world.discoveries += 2; }
+  if (eff === 'trade') { world.credits += 50; }
+  if (eff === 'answer') { world.discoveries += 3; world.credits += 30; }
+  if (eff === 'jam') { world.time += SOL_SECONDS; }
+  if (eff === 'harvest') { world.resources.ice += 14; world.credits += 20; world.ship.fuel = Math.max(0, world.ship.fuel - 10); }
+  if (eff === 'mail') { world.discoveries += 4; world.credits += 10; }
+  if (eff === 'plant') { world.resources.bio += 20; world.discoveries += 2; }
+  if (eff === 'sell') { world.credits += 80; world.ship.hull = Math.max(1, world.ship.hull - 4); }
   world.stats.events += 1;
   addLog(world, `${world.event.def.title}: chose "${choice.label}" — ${choice.desc}`);
   showToast(world, `${choice.label} — ${choice.desc}`, 3.5);
@@ -244,13 +351,14 @@ export function buyUpgrade(world, index) {
     showToast(world, `${def.label} already maxed`);
     return false;
   }
-  const cost = def.costs[level];
+  const cost = upgradeCost(world, def, level);
   if (world.credits < cost) {
     showToast(world, `Need ${cost} cr for ${def.label} Mk${level + 1} — you have ${world.credits}`);
     return false;
   }
   world.credits -= cost;
   world.upgrades[def.key] = level + 1;
+  if (def.key === 'medbay') { for (const k of ['ilya', 'bex', 'mara']) world.crew[k].xp += 1; }
   if (def.key === 'tank') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 25);
   if (def.key === 'hull') world.ship.hull = Math.min(hullMax(world), world.ship.hull + 25);
   addLog(world, `Upgrade bought: ${def.label} Mk${level + 1} — ${cost} cr`);
@@ -258,33 +366,170 @@ export function buyUpgrade(world, index) {
   return true;
 }
 
+export function toggleMarket(world) {
+  if (world.phase !== 'playing' || world.event !== null) return false;
+  if (!nearStation(world)) {
+    showToast(world, 'Dock at the home station to open the market');
+    return false;
+  }
+  world.marketOpen = !world.marketOpen;
+  return true;
+}
+
+export function sellResource(world, index) {
+  if (world.phase !== 'playing' || !world.marketOpen) return false;
+  if (!nearStation(world)) return false;
+  return sellResourceByKey(world, RESOURCES[index]?.key);
+}
+
+export function sellResourceByKey(world, key) {
+  if (!key || (world.resources[key] ?? 0) <= 0) {
+    showToast(world, 'Nothing to sell');
+    return false;
+  }
+  const amount = world.resources[key];
+  const price = marketPrice(world, key);
+  const earned = amount * price;
+  world.resources[key] = 0;
+  world.credits += earned;
+  addLog(world, `Sold ${amount} ${key.toUpperCase()} at ${price} cr — +${earned} cr`);
+  showToast(world, `Sold ${amount} ${key.toUpperCase()} — +${earned} cr`, 3);
+  return true;
+}
+
 function finishScan(world) {
   const { planet } = world.scan;
+  const isComet = planet.id === 'comet';
   world.scan = null;
-  planet.surveyed = true;
-  world.surveyedCount += 1;
-  world.stats.scans += 1;
-  world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2);
-  for (const key of Object.keys(planet.yield)) {
-    world.resources[key] += planet.yield[key];
+  if (!isComet) {
+    planet.surveyed = true;
+    world.surveyedCount += 1;
   }
-  const earned = 20 + yieldTotal(planet.yield) * 2;
+  world.stats.scans += 1;
+  const earBonus = world.mods.ear || 0;
+  world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2 + earBonus);
+  // Mara's botany: bio yields grow with her level and mood.
+  const yield_ = { ...planet.yield };
+  if ((yield_.bio ?? 0) > 0) {
+    yield_.bio = Math.round(yield_.bio * (1 + 0.25 * crewLevel(world, 'mara') * moodMult(world, 'mara')));
+  }
+  for (const key of Object.keys(yield_)) {
+    world.resources[key] += yield_[key];
+  }
+  const luckBonus = 1 + 0.25 * (world.mods.luck || 0);
+  const earned = Math.round((20 + yieldTotal(yield_) * 2) * luckBonus);
   world.credits += earned;
-  const gains = formatYield(planet.yield);
-  if (planet.fragment) {
-    world.fragments += 1;
-    addLog(world, `BEACON FRAGMENT ${world.fragments}/3 found on ${planet.name} — ${gains} · +${earned} cr`);
-    showToast(world, `◆ BEACON FRAGMENT ${world.fragments}/3 — ${planet.name}`, 4);
+  const gains = formatYield(yield_);
+  if (isComet) {
+    world.comet.surveyed = true;
+    addLog(world, `Comet Moth surveyed — ${gains} · +${earned} cr`);
+    showToast(world, `COMET MOTH surveyed — ${gains}`, 3.5);
+    burst(world, planet.x, planet.y, '#a8e8f0', 30);
+    return;
+  }
+  // Crew XP: the specialist for this world earns 1 (2 if Medbay is doubled).
+  const spec = planet.crew;
+  if (spec) {
+    const gain = roomDoubled(world, 'medbay', 'mara') ? 2 : 1;
+    const before = crewLevel(world, spec);
+    world.crew[spec].xp += gain;
+    if (crewLevel(world, spec) > before) {
+      addLog(world, `${spec.toUpperCase()} reached level ${crewLevel(world, spec)} — ${spec === 'ilya' ? 'scans faster' : spec === 'bex' ? 'hull mends itself' : 'bio yields grow'}`);
+    }
+  }
+  // Clue web: an Echo world yields its clue — a line of the First Crew.
+  if (planet.echo) {
+    world.echoShards += 1;
+    const clue = world.clues.find((c) => c.id === planet.id);
+    if (clue) clue.solved = true;
+    addLog(world, `♪ ECHO ${world.echoShards}/9 recovered on ${planet.name} — ${gains} · +${earned} cr`);
+    addLog(world, `CLUE — ${planet.lore}`);
+    showToast(world, `♪ ECHO ${world.echoShards}/9 — ${planet.name}`, 4);
     burst(world, planet.x, planet.y, '#f0d47a', 40);
   } else {
     addLog(world, `Found ${planet.flavor} on ${planet.name} — ${gains} · +${earned} cr`);
+    addLog(world, planet.lore);
     showToast(world, `${planet.name} surveyed — ${gains}`, 3.5);
   }
   burst(world, planet.x, planet.y, planet.accent, 26);
   if (world.surveyedCount >= world.planets.length) {
-    addLog(world, 'All fourteen worlds surveyed — bring the Beacon home');
+    addLog(world, 'All twenty worlds surveyed — bring the Chart home');
   }
+  checkJobs(world);
   maybeTriggerEvent(world);
+  maybeTriggerDraft(world);
+}
+
+export function checkJobs(world) {
+  for (const job of world.jobs) {
+    if (job.done) continue;
+    let done = false;
+    if (job.id === 'ferry') {
+      const h = world.planets.find((p) => p.id === 'halcyon');
+      done = h?.surveyed === true;
+    } else if (job.id === 'salvage') {
+      done = world.resources.metal >= 40;
+    } else if (job.id === 'outer') {
+      done = ['brine', 'fable', 'hush'].every((id) => world.planets.find((p) => p.id === id)?.surveyed);
+    }
+    if (done) {
+      job.done = true;
+      world.credits += job.reward;
+      addLog(world, `JOB DONE — ${job.title} · +${job.reward} cr`);
+      showToast(world, `JOB DONE — ${job.title} · +${job.reward} cr`, 4);
+    }
+  }
+}
+
+function maybeTriggerDraft(world) {
+  if (world.draft !== null || world.event !== null) return;
+  if (world.surveyedCount === 0 || world.surveyedCount % 2 !== 0) return;
+  if (world.draftsDone >= Math.floor(world.surveyedCount / 2)) return;
+  // Deterministic 3-card draft from the 9-card pool, by draft number.
+  const start = (world.draftsDone * 3) % DRAFT_CARDS.length;
+  const cards = [0, 1, 2].map((i) => DRAFT_CARDS[(start + i) % DRAFT_CARDS.length]);
+  world.draft = { cards, forSurveys: world.surveyedCount };
+  addLog(world, `LEVEL UP — choose 1 of 3 upgrades (after ${world.surveyedCount} surveys)`);
+}
+
+export function chooseDraft(world, choiceIndex) {
+  if (world.draft === null) return false;
+  const card = world.draft.cards[choiceIndex];
+  if (!card) return false;
+  const mod = card.mod;
+  if (mod === 'bees') {
+    world.drones = Math.min(3, world.drones + 1);
+  } else {
+    world.mods[mod] = Math.min(3, (world.mods[mod] || 0) + 1);
+  }
+  if (mod === 'hull') world.ship.hull = Math.min(hullMax(world), world.ship.hull + 15);
+  if (mod === 'fuel') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 15);
+  world.draftsDone += 1;
+  addLog(world, `Draft picked: ${card.name} — ${card.desc}`);
+  showToast(world, `${card.name} — ${card.desc}`, 3.5);
+  world.draft = null;
+  return true;
+}
+
+export function firePulse(world) {
+  if (world.phase !== 'playing' || world.pulseLeft <= 0 || world.event !== null || world.draft !== null) return false;
+  world.pulseLeft -= 1;
+  let cleared = 0;
+  for (const a of world.asteroids) {
+    if (distance(world.ship.x, world.ship.y, a.x, a.y) < 260) {
+      a.x = 99999; a.y = 99999; cleared += 1;
+    }
+  }
+  for (const m of world.mines) {
+    if (m.armed && distance(world.ship.x, world.ship.y, m.x, m.y) < 260) {
+      m.armed = false; cleared += 1;
+    }
+  }
+  world.credits += cleared * 5;
+  burst(world, world.ship.x, world.ship.y, '#8fe8dd', 30);
+  addLog(world, `PULSE fired — cleared ${cleared} hazards · +${cleared * 5} cr`);
+  showToast(world, `PULSE — ${cleared} hazards cleared`, 3);
+  return true;
 }
 
 export function burst(world, x, y, color, count) {
@@ -319,7 +564,7 @@ function stepFlare(world, dt) {
   } else if (flare.state === 'active') {
     const sunD = distance(world.ship.x, world.ship.y, 0, 0);
     if (sunD > FLARE_SHIELD_RANGE) {
-      world.ship.hull -= FLARE_DAMAGE * dt;
+      world.ship.hull -= FLARE_DAMAGE * (world.mods.shield ? 0.5 : 1) * dt;
     }
     if (flare.t >= FLARE_ACTIVE_TIME) {
       flare.state = 'quiet';
@@ -354,6 +599,40 @@ function stepAsteroids(world, dt) {
       burst(world, ship.x, ship.y, '#e8a860', 14);
       addLog(world, `Asteroid strike — hull ${Math.max(0, Math.round(ship.hull))}%`);
       showToast(world, 'ASTEROID STRIKE — hull damaged', 2.5);
+      break;
+    }
+  }
+}
+
+function stepMines(world, dt) {
+  if (world.hitCooldown > 0) return;
+  for (const m of world.mines) {
+    if (!m.armed) continue;
+    const d = distance(world.ship.x, world.ship.y, m.x, m.y);
+    if (d < MINE_TRIGGER_RANGE) {
+      m.armed = false;
+      world.ship.hull -= MINE_DAMAGE;
+      world.stats.hits += 1;
+      world.hitCooldown = ASTEROID_HIT_COOLDOWN;
+      world.shake = 0.45;
+      burst(world, m.x, m.y, '#ff6b5e', 16);
+      addLog(world, `Drift mine! — hull ${Math.max(0, Math.round(world.ship.hull))}%`);
+      showToast(world, 'DRIFT MINE — hull damaged', 2.5);
+      break;
+    }
+  }
+}
+
+function stepDrones(world, dt) {
+  if (world.drones <= 0) return;
+  // Lantern Bees fly in formation and pick off asteroids that get too close.
+  for (const a of world.asteroids) {
+    const d = distance(world.ship.x, world.ship.y, a.x, a.y);
+    if (d < 150) {
+      a.x = 99999; a.y = 99999;
+      world.credits += 5;
+      burst(world, a.x, a.y, '#f0d47a', 10);
+      addLog(world, 'Lantern Bee cleared an asteroid — +5 cr');
       break;
     }
   }
@@ -400,6 +679,7 @@ function stepShip(world, input, dt) {
 export function stepWorld(world, input, dt) {
   if (world.phase !== 'playing') return;
   if (world.event !== null) return; // event choice panel: the world waits
+  if (world.draft !== null) return; // level-up draft: the world waits
   dt = Math.min(dt, 0.05);
   world.time += dt;
 
@@ -409,10 +689,20 @@ export function stepWorld(world, input, dt) {
     p.x = pos.x;
     p.y = pos.y;
   }
+  // Comet Moth sweeps its wide orbit, faster than any planet.
+  world.comet.angle += (38 / COMET_ORBIT) * dt;
+  world.comet.x = Math.cos(world.comet.angle) * COMET_ORBIT;
+  world.comet.y = Math.sin(world.comet.angle) * COMET_ORBIT;
 
   stepShip(world, input, dt);
   stepAsteroids(world, dt);
   stepFlare(world, dt);
+  stepMines(world, dt);
+  stepDrones(world, dt);
+  // Bex mends the hull in flight, faster when she is bright.
+  if (crewLevel(world, 'bex') >= 1 && world.ship.hull < hullMax(world) && world.ship.hull > 0) {
+    world.ship.hull = Math.min(hullMax(world), world.ship.hull + 0.5 * crewLevel(world, 'bex') * moodMult(world, 'bex') * dt);
+  }
 
   if (world.scan !== null) {
     const { planet } = world.scan;
@@ -432,9 +722,9 @@ export function stepWorld(world, input, dt) {
       ship.fuel = Math.min(fuelMax(world), ship.fuel + REFUEL_RATE * dt);
       ship.hull = Math.min(hullMax(world), ship.hull + REPAIR_RATE * dt);
     }
-    if (world.surveyedCount >= world.planets.length && world.fragments >= BEACON_FRAGMENTS_NEEDED) {
+    if (world.surveyedCount >= world.planets.length && world.echoShards >= ECHO_SHARDS_NEEDED) {
       world.phase = 'won';
-      addLog(world, `Docked — Beacon lit in ${formatTime(world.time)} · score ${scoreOf(world)}`);
+      addLog(world, `Docked — the First Chart replayed in ${formatTime(world.time)} · score ${scoreOf(world)}`);
       return;
     }
   }
@@ -449,7 +739,7 @@ export function stepWorld(world, input, dt) {
 
   if (world.time >= MISSION_DEADLINE) {
     world.phase = 'lost';
-    world.loseReason = 'Sol 48 came and went — the Beacon went dark.';
+    world.loseReason = 'Sol 48 came and went — the Chart went dark.';
     addLog(world, 'Deadline passed — mission lost');
     return;
   }
@@ -471,6 +761,7 @@ export function stepWorld(world, input, dt) {
 export function launchWorld(world) {
   if (world.phase !== 'title') return;
   world.phase = 'playing';
-  addLog(world, 'SS Lumen away — find 3 Beacon fragments, survey 14 worlds, home by Sol 48');
-  addLog(world, 'First stop: Keth-2, the rust dunes · fragment worlds: Vela-3, Ossa-7, Halcyon-12');
+  addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
+  addLog(world, 'First stop: Keth-2, the rust dunes · Echo worlds: Vela-3, Iro-4, Tal-6, Ossa-7, Pyra-8, Halcyon-12, Fable-17, Kite-19, Hush-21');
+  addLog(world, 'Jobs on the board: ferry the chart-scribe · salvage 40 metal · chart the outer ring');
 }

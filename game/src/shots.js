@@ -1,9 +1,10 @@
-// Lumen Drift v2 — staged scenes for the entry's screenshots. Each shot builds
+// Lumen Drift v3 — staged scenes for the entry's screenshots. Each shot builds
 // a real world through the game's own state (planets, log, resources, credits,
-// fragments, events) and the normal render path draws it, frozen in time so the
-// pixels are reproducible. ?shot=cover | map | survey | win — with &seed=1.
+// Echoes, clues, jobs, crew, drones, events, drafts) and the normal render
+// path draws it, frozen in time so the pixels are reproducible.
+// ?shot=cover | map | survey | win — with &seed=1.
 
-import { EVENTS, yieldTotal } from './config.js';
+import { DRAFT_CARDS, EVENTS, yieldTotal } from './config.js';
 import { addLog, distance, planetPosition } from './world.js';
 
 function findPlanet(world, id) {
@@ -15,7 +16,7 @@ function surveyPlanet(world, id, atTime) {
   p.surveyed = true;
   world.surveyedCount += 1;
   world.stats.scans += 1;
-  world.discoveries = Math.min(28, world.discoveries + 2);
+  world.discoveries = Math.min(40, world.discoveries + 2);
   for (const key of Object.keys(p.yield)) {
     world.resources[key] += p.yield[key];
   }
@@ -24,12 +25,18 @@ function surveyPlanet(world, id, atTime) {
     .filter(([, v]) => v > 0)
     .map(([k, v]) => `+${v} ${k.toUpperCase()}`)
     .join(' · ');
-  if (p.fragment) {
-    world.fragments += 1;
-    world.log.push({ t: atTime, text: `BEACON FRAGMENT ${world.fragments}/3 found on ${p.name} — ${gains}` });
+  if (p.echo) {
+    world.echoShards += 1;
+    const clue = world.clues.find((c) => c.id === p.id);
+    if (clue) clue.solved = true;
+    world.log.push({ t: atTime, text: `♪ ECHO ${world.echoShards}/9 recovered on ${p.name} — ${gains}` });
+    world.log.push({ t: atTime, text: `CLUE — ${p.lore}` });
   } else {
     world.log.push({ t: atTime, text: `Found ${p.flavor} on ${p.name} — ${gains}` });
+    world.log.push({ t: atTime, text: p.lore });
   }
+  // Crew XP for the world's specialist.
+  if (p.crew) world.crew[p.crew].xp += 1;
 }
 
 function placeShipNear(world, planet, offsetX, offsetY) {
@@ -50,22 +57,32 @@ export function stageShot(world, name) {
   world.time = 277; // 04:37 on the mission clock
   world.ship.fuel = 82;
   world.ship.hull = 96;
+  // Comet Moth drifts near the action in every shot.
+  world.comet.angle = 2.7;
+  world.comet.x = Math.cos(2.7) * 2920;
+  world.comet.y = Math.sin(2.7) * 2920;
 
   if (name === 'cover') {
-    // Ship closing on Ossa-7 (big amber world, Beacon fragment), five worlds
-    // already in the log, a derelict event open — HUD, log and choice panel
-    // all read at a glance.
+    // Ship closing on Hush-21 (big silent-sea world, an Echo), six worlds
+    // already in the log, the Silent Choir event open, one Lantern Bee in
+    // formation — HUD, log, clue web, job board and choice panel all read
+    // at a glance.
     surveyPlanet(world, 'keth', 96);
     surveyPlanet(world, 'vela', 150);
     surveyPlanet(world, 'iro', 214);
     surveyPlanet(world, 'nym', 260);
-    addLog(world, 'SS Lumen away — find 3 Beacon fragments, survey 14 worlds, home by Sol 48');
+    surveyPlanet(world, 'tal', 310);
+    surveyPlanet(world, 'ossa', 360);
+    world.drones = 1;
+    world.mods.scan = 1;
+    world.draftsDone = 1;
+    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
-    const ossa = findPlanet(world, 'ossa');
-    placeShipNear(world, ossa, -210, 130);
-    world.mouseTarget = { x: ossa.x, y: ossa.y };
+    const hush = findPlanet(world, 'hush');
+    placeShipNear(world, hush, -230, 140);
+    world.mouseTarget = { x: hush.x, y: hush.y };
     world.event = { def: EVENTS[0] };
-    world.eventsDone = ['derelict'];
+    world.eventsDone = ['choir'];
     return true;
   }
 
@@ -75,16 +92,24 @@ export function stageShot(world, name) {
     surveyPlanet(world, 'iro', 214);
     surveyPlanet(world, 'nym', 260);
     surveyPlanet(world, 'tal', 310);
-    addLog(world, 'SS Lumen away — find 3 Beacon fragments, survey 14 worlds, home by Sol 48');
+    surveyPlanet(world, 'ossa', 360);
+    surveyPlanet(world, 'pyra', 410);
+    surveyPlanet(world, 'halcyon', 460);
+    world.drones = 2;
+    world.draftsDone = 2;
+    world.mods.scan = 1;
+    world.mods.ear = 1;
+    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
-    const halcyon = findPlanet(world, 'halcyon');
-    placeShipNear(world, halcyon, -320, 180);
+    const fable = findPlanet(world, 'fable');
+    placeShipNear(world, fable, -320, 180);
     world.phase = 'map';
     return true;
   }
 
   if (name === 'survey') {
-    // Mid-scan on Halcyon-12: sapphire oceans, Beacon fragment, progress arc.
+    // Mid-scan on Fable-17: story stones, an Echo, progress arc — with a
+    // level-up draft waiting behind the scan (3 cards, 2 surveys done).
     surveyPlanet(world, 'keth', 96);
     surveyPlanet(world, 'vela', 150);
     surveyPlanet(world, 'iro', 214);
@@ -92,25 +117,38 @@ export function stageShot(world, name) {
     surveyPlanet(world, 'tal', 310);
     surveyPlanet(world, 'ossa', 360);
     surveyPlanet(world, 'pyra', 410);
-    addLog(world, 'SS Lumen away — find 3 Beacon fragments, survey 14 worlds, home by Sol 48');
+    surveyPlanet(world, 'halcyon', 460);
+    world.drones = 1;
+    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
-    const halcyon = findPlanet(world, 'halcyon');
-    placeShipNear(world, halcyon, -(halcyon.size + 70), 40);
-    world.scan = { planet: halcyon, progress: 0.62 };
+    const fable = findPlanet(world, 'fable');
+    placeShipNear(world, fable, -(fable.size + 70), 40);
+    world.scan = { planet: fable, progress: 0.62 };
     world.ship.fuel = 74;
     return true;
   }
 
   if (name === 'win') {
-    // Every world surveyed, all three fragments found, docked home.
+    // Every world surveyed, all nine Echoes recovered, Comet Moth surveyed,
+    // jobs done, docked home — the First Chart replayed.
     world.time = 1122; // 18:42
     for (const p of world.planets) {
       if (!p.surveyed) surveyPlanet(world, p.id, 100 + world.surveyedCount * 70);
     }
-    world.stats.scans = 14;
+    world.comet.surveyed = true;
+    world.resources.ice += 14;
+    world.resources.data += 8;
+    world.credits += 150;
+    world.drones = 2;
+    world.draftsDone = 5;
+    world.mods.scan = 1;
+    world.mods.ear = 1;
+    world.mods.luck = 1;
+    for (const job of world.jobs) job.done = true;
+    world.stats.scans = 21;
     world.stats.hits = 1;
-    world.stats.events = 3;
-    world.log.push({ t: 1122, text: 'Docked — Beacon lit in 18:42' });
+    world.stats.events = 5;
+    world.log.push({ t: 1122, text: 'Docked — the First Chart replayed in 18:42' });
     world.ship.x = world.station.x + 62;
     world.ship.y = world.station.y + 8;
     world.ship.vx = 0;

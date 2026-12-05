@@ -8,7 +8,7 @@ import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, buyUpgrade } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse } from './world.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -80,9 +80,18 @@ function frame(now) {
     lastScan = null;
   }
   if (pressed.launch && world.phase === 'title') launchWorld(world);
-  // Event choices win over upgrades: both ride on keys 1-4.
-  if (pressed.choice !== null && world.event !== null) {
+  if (pressed.market && world.phase === 'playing') toggleMarket(world);
+  if (pressed.pulse && world.phase === 'playing') {
+    if (firePulse(world)) playDiscovery();
+  }
+  // Draft first, then events (both ride on keys 1-3); market selling rides on
+  // keys 1-7 while the market panel is open; otherwise keys buy upgrades.
+  if (pressed.choice !== null && world.draft !== null) {
+    if (chooseDraft(world, pressed.choice)) playDiscovery();
+  } else if (pressed.choice !== null && world.event !== null) {
     if (chooseEvent(world, pressed.choice)) playDiscovery();
+  } else if (pressed.upgrade !== null && world.marketOpen && world.phase === 'playing') {
+    if (sellResource(world, pressed.upgrade)) playDiscovery();
   } else if (pressed.upgrade !== null && world.phase === 'playing') {
     if (buyUpgrade(world, pressed.upgrade)) playDiscovery();
   }
@@ -163,7 +172,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-2.0.0',
+  version: 'lumen-drift-3.0.0',
 };
 
 requestAnimationFrame(frame);

@@ -1,17 +1,18 @@
-// Lumen Drift v2 — every pixel the game shows, drawn in Canvas 2D code.
+// Lumen Drift v3 — every pixel the game shows, drawn in Canvas 2D code.
 // No images, no fonts from the network: gradients, circles and polygons only.
-// v2 densifies the frame: textured planets, a bigger detailed ship, a two-row
-// HUD (6 resources + credits / score / sol / fragments / discoveries), an
-// event-choice panel, and a mission title screen.
+// v3: three-row HUD (7 resources + credits / score / sol / Echoes / discoveries
+// + crew faces, market ticker, drones, pulse), clue + job sections in the log,
+// a level-up draft screen, a station market/rooms panel, the comet Moth,
+// drift mines, and the First Chart title screen.
 
 import {
-  BEACON_FRAGMENTS_NEEDED, DISCOVERIES_MAX, FLARE_SHIELD_RANGE,
+  COMET_ORBIT, CREW, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED, FLARE_SHIELD_RANGE,
   MISSION_DEADLINE_SOLS, RESOURCES, SCAN_RANGE_PAD, SUN_RADIUS,
   UPGRADES, VIEW_H, VIEW_W, formatTime,
 } from './config.js';
 import {
-  distance, fuelMax, hullMax, nearStation, nearestPlanet, objectiveLine,
-  scoreOf, solOf,
+  crewLevel, crewMood, distance, fuelMax, hullMax, marketPrice, moodCause,
+  nearStation, nearestPlanet, objectiveLine, roomLevel, scoreOf, solOf,
 } from './world.js';
 
 function clamp(v, min, max) {
@@ -195,13 +196,13 @@ function drawPlanet(ctx, p, camX, camY, zoom, time) {
     ctx.ellipse(sx, sy, r * 1.6, r * 0.45, -0.35, 0, Math.PI * 2);
     ctx.stroke();
   }
-  // Beacon fragment marker.
-  if (p.fragment && !p.surveyed) {
+  // Echo marker: a voice-log of the First Crew hides here.
+  if (p.echo && !p.surveyed) {
     ctx.fillStyle = '#f0d47a';
     ctx.font = 'bold 13px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('◆ BEACON FRAGMENT', sx, sy - r - 26);
+    ctx.fillText('♪ ECHO HERE', sx, sy - r - 26);
   }
   if (p.surveyed) {
     ctx.strokeStyle = '#8fe8dd';
@@ -269,6 +270,61 @@ function drawStation(ctx, world, camX, camY, zoom) {
   ctx.fillStyle = 'rgba(200, 212, 255, 0.75)';
   ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
   ctx.fillText('dock: refuel + repair + upgrades 1-4', sx, sy + 68 * zoom);
+}
+
+function drawComet(ctx, world, camX, camY, zoom) {
+  const c = world.comet;
+  const sx = (c.x - camX) * zoom + VIEW_W / 2;
+  const sy = (c.y - camY) * zoom + VIEW_H / 2;
+  if (sx < -200 || sx > VIEW_W + 200 || sy < -200 || sy > VIEW_H + 200) return;
+  // Tail: a fading streak behind the head.
+  const tx = sx - Math.cos(c.angle) * 90 * zoom;
+  const ty = sy - Math.sin(c.angle) * 90 * zoom;
+  const g = ctx.createLinearGradient(sx, sy, tx, ty);
+  g.addColorStop(0, 'rgba(168, 232, 240, 0.7)');
+  g.addColorStop(1, 'rgba(168, 232, 240, 0)');
+  ctx.strokeStyle = g;
+  ctx.lineWidth = 10 * zoom;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+  ctx.fillStyle = '#dff8ff';
+  ctx.beginPath();
+  ctx.arc(sx, sy, c.size * 0.6 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#a8e8f0';
+  ctx.beginPath();
+  ctx.arc(sx, sy, c.size * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8eeff';
+  ctx.font = `bold ${Math.max(12, 13 * zoom)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan', sx, sy + c.size * zoom + 8);
+}
+
+function drawMines(ctx, world, camX, camY, zoom) {
+  for (const m of world.mines) {
+    if (!m.armed) continue;
+    const sx = (m.x - camX) * zoom + VIEW_W / 2;
+    const sy = (m.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -30 || sx > VIEW_W + 30 || sy < -30 || sy > VIEW_H + 30) continue;
+    const blink = 0.5 + 0.5 * Math.sin(world.time * 3 + m.blink);
+    ctx.fillStyle = `rgba(255, 107, 94, ${0.4 + 0.6 * blink})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff6b5e';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(sx + Math.cos(a) * 6, sy + Math.sin(a) * 6);
+      ctx.lineTo(sx + Math.cos(a) * 11, sy + Math.sin(a) * 11);
+      ctx.stroke();
+    }
+  }
 }
 
 function drawAsteroids(ctx, world, camX, camY, zoom) {
@@ -340,7 +396,7 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   ctx.lineTo(-10 * zoom, -4 * zoom);
   ctx.closePath();
   ctx.fill();
-  // Cockpit + beacon light.
+  // Cockpit + chart light.
   ctx.fillStyle = '#ff7847';
   ctx.beginPath();
   ctx.arc(8 * zoom, 0, 4.5 * zoom, 0, Math.PI * 2);
@@ -350,6 +406,19 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   ctx.arc(-8 * zoom, 0, 2.5 * zoom, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+  // Lantern Bees: escort drones in a wedge behind the ship.
+  for (let i = 0; i < (world.drones || 0); i++) {
+    const off = (i - ((world.drones || 1) - 1) / 2) * 26;
+    const bx = sx - Math.cos(ship.angle) * 30 * zoom + Math.cos(ship.angle + Math.PI / 2) * off * zoom;
+    const by = sy - Math.sin(ship.angle) * 30 * zoom + Math.sin(ship.angle + Math.PI / 2) * off * zoom;
+    ctx.fillStyle = '#f0d47a';
+    ctx.beginPath();
+    ctx.arc(bx, by, 5 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#8a7a3a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
   ctx.fillStyle = '#e8eeff';
   ctx.font = 'bold 11px monospace';
   ctx.textAlign = 'center';
@@ -409,13 +478,34 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   ctx.globalAlpha = 1;
 }
 
+function drawCrewFace(ctx, x, y, mood) {
+  // Code-drawn mood face: bright = smile, steady = flat, low = frown.
+  ctx.fillStyle = '#e8d8a8';
+  ctx.beginPath();
+  ctx.arc(x, y, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#101018';
+  ctx.beginPath();
+  ctx.arc(x - 3.5, y - 2, 1.4, 0, Math.PI * 2);
+  ctx.arc(x + 3.5, y - 2, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#101018';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (mood === 2) ctx.arc(x, y + 1, 4.5, 0.15 * Math.PI, 0.85 * Math.PI);
+  else if (mood === 0) ctx.arc(x, y + 7, 4.5, 1.15 * Math.PI, 1.85 * Math.PI);
+  else { ctx.moveTo(x - 4, y + 4); ctx.lineTo(x + 4, y + 4); }
+  ctx.stroke();
+}
+
 function drawHud(ctx, world) {
-  // Two-row top bar: row 1 title/objective + fuel/hull, row 2 all six
-  // resources + credits / score / sol / fragments / discoveries / worlds.
+  // Three-row top bar: row 1 title/objective + fuel/hull, row 2 all seven
+  // resources + credits / score / sol / Echoes / discoveries / worlds,
+  // row 3 crew faces + market ticker + drones + pulse.
   ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
-  ctx.fillRect(0, 0, VIEW_W, 78);
+  ctx.fillRect(0, 0, VIEW_W, 100);
   ctx.fillStyle = 'rgba(140, 170, 255, 0.25)';
-  ctx.fillRect(0, 78, VIEW_W, 1);
+  ctx.fillRect(0, 100, VIEW_W, 1);
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -458,24 +548,48 @@ function drawHud(ctx, world) {
   ctx.fillText(`SOL ${solOf(world)}/${MISSION_DEADLINE_SOLS}`, rx, 64);
   rx += 96;
   ctx.fillStyle = '#f0d47a';
-  ctx.fillText(`BEACON ${world.fragments}/${BEACON_FRAGMENTS_NEEDED}`, rx, 64);
+  ctx.fillText(`♪ ECHO ${world.echoShards}/${ECHO_SHARDS_NEEDED}`, rx, 64);
   rx += 118;
   ctx.fillStyle = '#8fe8dd';
   ctx.fillText(`DISC ${world.discoveries}/${DISCOVERIES_MAX}`, rx, 64);
   rx += 108;
   ctx.fillStyle = '#e8eeff';
-  ctx.fillText(`WORLDS ${world.surveyedCount}/14`, rx, 64);
+  ctx.fillText(`WORLDS ${world.surveyedCount}/20`, rx, 64);
+
+  // Row 3: crew faces + market ticker + drones + pulse.
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  let cx = 14;
+  ctx.fillStyle = '#c8d4ff';
+  ctx.fillText('CREW', cx, 90);
+  cx += 46;
+  for (const c of CREW) {
+    drawCrewFace(ctx, cx + 9, 90, crewMood(world, c.key));
+    ctx.fillStyle = '#e8eeff';
+    ctx.fillText(`${c.name} Lv${crewLevel(world, c.key)}`, cx + 22, 90);
+    cx += 108;
+  }
+  ctx.fillStyle = '#7f8fc9';
+  ctx.fillText(`mood: ${moodCause(world)}`, cx, 90);
+  cx += 120;
+  ctx.fillStyle = '#f0d47a';
+  const ticker = RESOURCES.slice(0, 3).map((r) => `${r.label} ${marketPrice(world, r.key)}cr`).join(' · ');
+  ctx.fillText(`MARKET ${ticker}`, cx, 90);
+  ctx.fillStyle = '#8fe8dd';
+  ctx.textAlign = 'right';
+  ctx.fillText(`DRONES ×${world.drones || 0} · PULSE ×${world.pulseLeft}`, VIEW_W - 14, 90);
+  ctx.textAlign = 'left';
 
   if (world.flare.state !== 'quiet') {
     const warn = world.flare.state === 'warning';
     ctx.fillStyle = warn ? 'rgba(255, 170, 40, 0.9)' : 'rgba(255, 80, 50, 0.9)';
-    ctx.fillRect(0, 78, VIEW_W, 24);
+    ctx.fillRect(0, 100, VIEW_W, 24);
     ctx.fillStyle = '#101018';
     ctx.font = 'bold 13px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(
       warn ? '⚠ SOLAR FLARE INCOMING — SHELTER WITHIN 300 OF THE SUN ⚠' : '☀ SOLAR FLARE ACTIVE — HULL TAKING DAMAGE OUTSIDE THE SHIELD ☀',
-      VIEW_W / 2, 90,
+      VIEW_W / 2, 112,
     );
   }
 
@@ -483,20 +597,20 @@ function drawHud(ctx, world) {
     ctx.font = 'bold 15px monospace';
     const w = ctx.measureText(world.toast.text).width + 28;
     ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
-    roundRect(ctx, (VIEW_W - w) / 2, 110, w, 30, 6);
+    roundRect(ctx, (VIEW_W - w) / 2, 132, w, 30, 6);
     ctx.fill();
     ctx.strokeStyle = 'rgba(143, 232, 221, 0.6)';
     ctx.stroke();
     ctx.fillStyle = '#8fe8dd';
     ctx.textAlign = 'center';
-    ctx.fillText(world.toast.text, VIEW_W / 2, 125);
+    ctx.fillText(world.toast.text, VIEW_W / 2, 147);
   }
 
-  // Docked upgrade strip.
-  if (world.phase === 'playing' && nearStation(world)) {
+  // Docked upgrade strip: seven upgrades, keys 1-7, plus the market key.
+  if (world.phase === 'playing' && nearStation(world) && !world.marketOpen) {
     const y = VIEW_H - 58;
     ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
-    roundRect(ctx, 14, y, 640, 44, 8);
+    roundRect(ctx, 14, y, 980, 44, 8);
     ctx.fill();
     ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
     ctx.stroke();
@@ -504,7 +618,7 @@ function drawHud(ctx, world) {
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('STATION UPGRADES — press 1-4:', 26, y + 12);
+    ctx.fillText('STATION UPGRADES — press 1-7:  T = market & rooms', 26, y + 12);
     ctx.font = '12px monospace';
     ctx.fillStyle = '#dfe8ff';
     const offers = UPGRADES.map((u, i) => {
@@ -517,7 +631,7 @@ function drawHud(ctx, world) {
 
 function drawLog(ctx, world) {
   const x = VIEW_W - 350;
-  const y = 90;
+  const y = 112;
   const w = 336;
   const wrap = (text, maxLen) => {
     const words = text.split(' ');
@@ -554,6 +668,36 @@ function drawLog(ctx, world) {
     ctx.fillStyle = '#dfe8ff';
     ctx.fillText(row.text, x + 56, ly);
   });
+  // Clue web: how many Echoes are still open, and the next one to chase.
+  const openClues = world.clues.filter((c) => !c.solved);
+  const cy = y + h + 10;
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
+  roundRect(ctx, x, cy, w, 52, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(240, 212, 122, 0.35)';
+  ctx.stroke();
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText(`♪ CLUES ${world.clues.length - openClues.length}/9`, x + 12, cy + 16);
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '11.5px monospace';
+  ctx.fillText(openClues.length > 0 ? `Next: ${openClues[0].world} — listen for it` : 'All Echoes recovered', x + 12, cy + 36);
+  // Job board: three jobs, done ones ticked.
+  const jy = cy + 62;
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.72)';
+  roundRect(ctx, x, jy, w, 76, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(140, 170, 255, 0.3)';
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText('▸ JOB BOARD', x + 12, jy + 16);
+  ctx.font = '11.5px monospace';
+  world.jobs.forEach((job, i) => {
+    const ly = jy + 36 + i * 18;
+    ctx.fillStyle = job.done ? '#8fe8dd' : '#dfe8ff';
+    ctx.fillText(`${job.done ? '✓' : '·'} ${job.title} +${job.reward}cr`, x + 12, ly);
+  });
 }
 
 function drawHints(ctx, world) {
@@ -563,14 +707,14 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD / arrows thrust · SPACE brake · click to mark a target · M map · P pause · 1-4 upgrades at station';
+  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · 1-7 upgrades at station';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
-    hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.fragment ? ' ◆ BEACON FRAGMENT here' : ''}`;
+    hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}`;
   } else if (world.scan !== null) {
     hint = 'Hold position — scan in progress…';
   } else if (nearStation(world)) {
-    hint = 'Docked at home station — refuelling + repairs · press 1-4 for upgrades';
+    hint = 'Docked at home station — refuelling + repairs · press 1-7 for upgrades · T for market & rooms';
   }
   ctx.fillText(hint, 14, VIEW_H - 14);
 }
@@ -640,7 +784,7 @@ function drawMap(ctx, world) {
   ctx.fillText('SYSTEM MAP — LUMEN DRIFT', cx, 44);
   ctx.font = '13px monospace';
   ctx.fillStyle = '#c8d4ff';
-  ctx.fillText('Fourteen worlds · two asteroid belts · one station · ◆ = Beacon fragment · press M to return', cx, 68);
+  ctx.fillText('Twenty worlds · two asteroid belts · drift mines · one station · ♪ = Echo · ☄ = Comet Moth · press M to return', cx, 68);
 
   const [sunX, sunY] = toMap(0, 0);
   const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 60);
@@ -680,7 +824,7 @@ function drawMap(ctx, world) {
     ctx.textAlign = 'left';
     // Planets near the top edge get their label below them, clear of the subtitle.
     const labelBelow = py < 100;
-    ctx.fillText(`${p.surveyed ? '✓ ' : ''}${p.fragment && !p.surveyed ? '◆ ' : ''}${p.name}`, px + 9, labelBelow ? py + 16 : py - 3);
+    ctx.fillText(`${p.surveyed ? '✓ ' : ''}${p.echo && !p.surveyed ? '♪ ' : ''}${p.name}`, px + 9, labelBelow ? py + 16 : py - 3);
     ctx.fillStyle = 'rgba(200, 212, 255, 0.75)';
     ctx.font = '10px monospace';
     ctx.fillText(p.kind, px + 9, labelBelow ? py + 29 : py + 10);
@@ -699,6 +843,24 @@ function drawMap(ctx, world) {
   ctx.textAlign = 'left';
   ctx.fillText('ASTEROID BELT', sunX - 200, sunY + 150);
   ctx.fillText('OUTER BELT', sunX - 200, sunY + 262);
+  // Drift mines on the map.
+  ctx.fillStyle = '#ff6b5e';
+  for (const m of world.mines) {
+    if (!m.armed) continue;
+    const [mx, my] = toMap(m.x, m.y);
+    ctx.beginPath();
+    ctx.arc(mx, my, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Comet Moth on the map.
+  const [cmX, cmY] = toMap(world.comet.x, world.comet.y);
+  ctx.fillStyle = '#a8e8f0';
+  ctx.beginPath();
+  ctx.arc(cmX, cmY, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(world.comet.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH', cmX + 8, cmY + 4);
   const [stX, stY] = toMap(world.station.x, world.station.y);
   ctx.strokeStyle = '#8fe8dd';
   ctx.lineWidth = 2;
@@ -709,6 +871,17 @@ function drawMap(ctx, world) {
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
   ctx.fillText('HOME STATION', stX + 12, stY - 2);
+  // Return circle: how far you can still fly home on current fuel.
+  const returnR = (world.ship.fuel / 100) * 1400 * scale;
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.45)';
+  ctx.setLineDash([4, 6]);
+  ctx.beginPath();
+  ctx.arc(stX, stY, returnR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(143, 232, 221, 0.8)';
+  ctx.font = '11px monospace';
+  ctx.fillText('RETURN CIRCLE — fuel range home', stX + 10, stY - returnR - 6);
   const [shX, shY] = toMap(world.ship.x, world.ship.y);
   ctx.save();
   ctx.translate(shX, shY);
@@ -730,7 +903,123 @@ function drawMap(ctx, world) {
   ctx.textAlign = 'left';
   ctx.font = '12px monospace';
   ctx.fillStyle = '#c8d4ff';
-  ctx.fillText(`FUEL ${Math.round(world.ship.fuel)}%   HULL ${Math.round(world.ship.hull)}%   WORLDS ${world.surveyedCount}/14   BEACON ${world.fragments}/3   ◆ ${world.credits} cr   SCORE ${scoreOf(world)}   SOL ${solOf(world)}/48`, 24, VIEW_H - 20);
+  const priceLine = RESOURCES.map((r) => `${r.label} ${marketPrice(world, r.key)}`).join(' · ');
+  ctx.fillText(`FUEL ${Math.round(world.ship.fuel)}%   HULL ${Math.round(world.ship.hull)}%   WORLDS ${world.surveyedCount}/20   ♪ ECHO ${world.echoShards}/9   ◆ ${world.credits} cr   SCORE ${scoreOf(world)}   SOL ${solOf(world)}/48`, 24, VIEW_H - 48);
+  ctx.fillStyle = '#f0d47a';
+  ctx.fillText(`MARKET ${priceLine}`, 24, VIEW_H - 30);
+  ctx.fillStyle = '#c8d4ff';
+  const jobLine = world.jobs.map((j) => `${j.done ? '✓' : '·'} ${j.title}`).join('   ');
+  ctx.fillText(`JOBS: ${jobLine}`, 24, VIEW_H - 12);
+}
+
+function drawMarket(ctx, world) {
+  if (!world.marketOpen || world.phase !== 'playing') return;
+  const panelW = 980;
+  const panelH = 430;
+  const px = (VIEW_W - panelW) / 2;
+  const py = 130;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.55)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.94)';
+  roundRect(ctx, px, py, panelW, panelH, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(240, 212, 122, 0.6)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 22px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('◆ HOME STATION — MARKET & ROOMS ◆', VIEW_W / 2, py + 30);
+  // Market: 7 resources, price this Sol, amount held, sell key.
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('MARKET — press 1-7 to sell all of one resource (prices change every Sol)', px + 30, py + 62);
+  ctx.font = '13px monospace';
+  RESOURCES.forEach((r, i) => {
+    const y = py + 88 + i * 22;
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.arc(px + 40, y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e8eeff';
+    ctx.fillText(`[${i + 1}] ${r.label}`, px + 54, y);
+    ctx.fillStyle = '#c8d4ff';
+    ctx.fillText(`have ${world.resources[r.key]} · ${marketPrice(world, r.key)} cr each · worth ${world.resources[r.key] * marketPrice(world, r.key)} cr`, px + 220, y);
+  });
+  // Rooms: 4 rooms, level pips, assigned crew.
+  const ry = py + 252;
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('ROOMS — crew assigned double the room once they reach level 1', px + 30, ry);
+  const rooms = [
+    { name: 'DOCK', level: roomLevel(world, 'dock'), crew: '—', desc: 'Refuel + repair' },
+    { name: 'LAB', level: roomLevel(world, 'lab'), crew: 'ILYA', desc: 'Scanner + Lens' },
+    { name: 'WORKSHOP', level: roomLevel(world, 'workshop'), crew: 'BEX', desc: 'Engine + Cargo' },
+    { name: 'MEDBAY', level: roomLevel(world, 'medbay'), crew: 'MARA', desc: 'Crew rest + XP' },
+  ];
+  rooms.forEach((rm, i) => {
+    const bx = px + 30 + i * 235;
+    ctx.fillStyle = 'rgba(143, 232, 221, 0.12)';
+    roundRect(ctx, bx, ry + 18, 215, 86, 8);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
+    ctx.stroke();
+    ctx.fillStyle = '#e8eeff';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(rm.name, bx + 14, ry + 40);
+    ctx.fillStyle = '#f0d47a';
+    ctx.font = '13px monospace';
+    ctx.fillText(`Lv ${rm.level} ${'●'.repeat(rm.level)}${'○'.repeat(2 - rm.level)}`, bx + 14, ry + 62);
+    ctx.fillStyle = '#c8d4ff';
+    ctx.fillText(`${rm.desc} · ${rm.crew}`, bx + 14, ry + 84);
+  });
+  ctx.fillStyle = '#7f8fc9';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('Press T to close the station panel', VIEW_W / 2, py + panelH - 16);
+}
+
+function drawDraft(ctx, world) {
+  if (world.draft === null) return;
+  const panelW = 1020;
+  const panelH = 300;
+  const px = (VIEW_W - panelW) / 2;
+  const py = 210;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.6)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.95)';
+  roundRect(ctx, px, py, panelW, panelH, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.7)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`◆ LEVEL UP — CHOOSE 1 OF 3 ◆`, VIEW_W / 2, py + 36);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '14px monospace';
+  ctx.fillText(`After ${world.draft.forSurveys} surveys — press 1, 2 or 3`, VIEW_W / 2, py + 66);
+  world.draft.cards.forEach((c, i) => {
+    const bx = px + 30 + i * 330;
+    ctx.fillStyle = 'rgba(143, 232, 221, 0.14)';
+    roundRect(ctx, bx, py + 92, 300, 170, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(143, 232, 221, 0.6)';
+    ctx.stroke();
+    ctx.fillStyle = '#f0d47a';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText(`[${i + 1}] ${c.name}`, bx + 150, py + 130);
+    ctx.fillStyle = '#dfe8ff';
+    ctx.font = '14px monospace';
+    ctx.fillText(c.desc, bx + 150, py + 170);
+    ctx.fillStyle = '#7f8fc9';
+    ctx.font = '12px monospace';
+    ctx.fillText('picked already: ' + (world.mods[c.mod] || 0), bx + 150, py + 210);
+  });
 }
 
 function overlay(ctx, title, lines, accent) {
@@ -794,8 +1083,15 @@ export function render(ctx, world, input) {
   drawStarfield(ctx, world, camX, camY, zoom);
   drawSun(ctx, camX, camY, zoom);
   for (const p of world.planets) drawOrbit(ctx, p.orbit, camX, camY, zoom);
+  ctx.strokeStyle = 'rgba(168, 232, 240, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc((0 - camX) * zoom + VIEW_W / 2, (0 - camY) * zoom + VIEW_H / 2, COMET_ORBIT * zoom, 0, Math.PI * 2);
+  ctx.stroke();
   drawStation(ctx, world, camX, camY, zoom);
   for (const p of world.planets) drawPlanet(ctx, p, camX, camY, zoom, world.time);
+  drawComet(ctx, world, camX, camY, zoom);
+  drawMines(ctx, world, camX, camY, zoom);
   drawAsteroids(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
 
@@ -805,18 +1101,20 @@ export function render(ctx, world, input) {
   }
   if (world.phase === 'won' || world.phase === 'lost') {
     if (world.phase === 'won') {
-      overlay(ctx, 'BEACON LIT — SURVEY COMPLETE', [
-        `All fourteen worlds surveyed, ${world.fragments}/3 fragments found, in ${formatTime(world.time)} — welcome home, Pilot.`,
-        `SCORE ${scoreOf(world)} · ◆ ${world.credits} credits · discoveries ${world.discoveries}/28`,
+      overlay(ctx, 'THE FIRST CHART REPLAYED', [
+        `All twenty worlds surveyed, ${world.echoShards}/9 Echoes recovered, in ${formatTime(world.time)} — welcome home, Pilot.`,
+        `The First Crew's voices are home at last. The colony can plot its way home.`,
+        `SCORE ${scoreOf(world)} · ◆ ${world.credits} credits · discoveries ${world.discoveries}/40`,
         `Haul: ${RESOURCES.map((r) => `${r.label} ${world.resources[r.key]}`).join(' · ')}`,
-        `Scans ${world.stats.scans} · events ${world.stats.events} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
+        `Crew: ILYA Lv${crewLevel(world, 'ilya')} · BEX Lv${crewLevel(world, 'bex')} · MARA Lv${crewLevel(world, 'mara')} · drones ${world.drones || 0}`,
+        `Scans ${world.stats.scans} · events ${world.stats.events} · drafts ${world.draftsDone} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
         '',
         'Press R to fly again',
       ], '#f0d47a');
     } else {
       overlay(ctx, 'MISSION LOST', [
         world.loseReason,
-        `Surveyed ${world.surveyedCount}/14 worlds · fragments ${world.fragments}/3 · score ${scoreOf(world)}`,
+        `Surveyed ${world.surveyedCount}/20 worlds · Echoes ${world.echoShards}/9 · score ${scoreOf(world)}`,
         '',
         'Press R to try again',
       ], '#ff6b5e');
@@ -829,16 +1127,20 @@ export function render(ctx, world, input) {
   drawLog(ctx, world);
   drawHints(ctx, world);
   drawEvent(ctx, world);
+  drawMarket(ctx, world);
+  drawDraft(ctx, world);
 
   if (world.phase === 'title') {
     overlay(ctx, 'LUMEN DRIFT', [
-      'THE ANCIENT BEACON — find its 3 fragments, survey all 14 worlds, home by Sol 48.',
-      'Pilot the survey ship SS Lumen across one star system. Every survey banks',
-      'credits — spend them at the home station on Tank, Hull, Scanner and Engine.',
-      'Derelicts, pirates and ion storms will test you. Every jump is a bet.',
+      'THE FIRST CHART — recover the 9 Echoes of the First Crew, survey all 20',
+      'worlds, and bring their voices home by Sol 48. Forty years ago they',
+      'charted this system and never came back. Their logs are still out there.',
+      'Crew: ILYA (navigator) · BEX (engineer) · MARA (botanist). Every survey',
+      'earns them XP; every 2 surveys, draft 1 of 3 upgrades. Sell your haul',
+      'at the station market, take jobs from the board, and watch for Comet Moth.',
       '',
-      'WASD / arrows — thrust & steer      SPACE — brake',
-      'E — scan a world up close      Click — mark a target      1-4 — upgrades at station',
+      'WASD / arrows — thrust & steer      SPACE — brake      F — pulse (once)',
+      'E — scan a world up close      Click — mark a target      T — market & rooms',
       'M — system map      P — pause      R — restart',
       '',
       'Press ENTER or click to launch',

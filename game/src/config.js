@@ -1,8 +1,14 @@
-// Lumen Drift v2 — tuning and system layout. One star system, fourteen worlds,
-// one station, one mission: find the three Ancient Beacon fragments and survey
-// every world, then bring the SS Lumen home before Sol 48 runs out.
-// Every number here is ours: the fiction is a survey run, so the layout is fixed
-// by design (not random) and only the asteroids drift from a seed.
+// Lumen Drift v3 — tuning and system layout. One star system, twenty worlds,
+// one station, one mission: recover the nine Echoes of the First Crew, survey
+// every world, and bring the First Chart home before Sol 48 runs out.
+// Every number here is ours: the fiction is a survey run, so the layout is
+// fixed by design (not random) and only the asteroids drift from a seed.
+//
+// THE FIRST CHART (our own story): forty years ago the First Crew charted
+// this system and never came home. Their ship's voice-logs — the Echoes —
+// are scattered on nine worlds. The SS Lumen's job is to recover them, finish
+// the survey they started, and replay the Chart at the home station so the
+// colony can plot its way home. The cargo is people's voices.
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -11,8 +17,8 @@ export const VIEW_H = 720;
 export const MISSION_DEADLINE_SOLS = 48;
 export const SOL_SECONDS = 45; // one sol = 45 s of mission time
 export const MISSION_DEADLINE = MISSION_DEADLINE_SOLS * SOL_SECONDS; // 2160 s
-export const BEACON_FRAGMENTS_NEEDED = 3;
-export const DISCOVERIES_MAX = 28; // 14 worlds x 2 discoveries each
+export const ECHO_SHARDS_NEEDED = 9;
+export const DISCOVERIES_MAX = 40; // 20 worlds x 2 discoveries each
 
 // --- ship ---
 export const SHIP_THRUST = 260; // px/s^2
@@ -28,14 +34,55 @@ export const SCAN_FUEL_COST = 2;
 export const SCAN_TIME = 2.5; // s to finish a survey
 export const SCAN_RANGE_PAD = 115; // px beyond a planet's edge
 
-// --- station upgrades (bought with credits while docked, keys 1-4) ---
+// --- crew: three companions, each with a specialty. Surveying a world whose
+// crew field names them earns them 1 XP; every 3 XP is a level (max 3).
+// Ilya (navigator): scans faster. Bex (engineer): hull mends itself in
+// flight, upgrades cheaper. Mara (botanist): bio yields grow.
+export const CREW = [
+  { key: 'ilya', name: 'ILYA', role: 'Navigator', desc: 'Scan 10% faster / level' },
+  { key: 'bex', name: 'BEX', role: 'Engineer', desc: 'Hull +0.5/s / level · upgrades 10% off / level' },
+  { key: 'mara', name: 'MARA', role: 'Botanist', desc: 'Bio +25% / level' },
+];
+export const CREW_XP_PER_LEVEL = 3;
+export const CREW_MAX_LEVEL = 3;
+
+// --- station upgrades (bought with credits while docked, keys 1-6) ---
 export const UPGRADES = [
   { key: 'tank', label: 'TANK', desc: 'Fuel +25', costs: [40, 80, 120] },
   { key: 'hull', label: 'HULL', desc: 'Hull +25', costs: [40, 80, 120] },
   { key: 'scanner', label: 'SCANNER', desc: 'Scan 20% faster', costs: [50, 90, 130] },
   { key: 'engine', label: 'ENGINE', desc: 'Thrust +15%', costs: [50, 90, 130] },
+  { key: 'cargo', label: 'CARGO', desc: 'Sell prices +15%', costs: [60, 100, 140] },
+  { key: 'lens', label: 'LENS', desc: 'Echo Lens: scan range +20%', costs: [60, 100, 140] },
+  { key: 'medbay', label: 'MEDBAY', desc: 'Crew rest: +1 XP each on buy', costs: [70, 120, 170] },
 ];
 export const UPGRADE_MAX_LEVEL = 3;
+
+// --- level-up draft: 9 cards, 3 offered every 2 surveys, pick 1 ---
+export const DRAFT_CARDS = [
+  { id: 'twin', name: 'TWIN SURVEYOR', desc: 'Scan 15% faster', mod: 'scan' },
+  { id: 'plate', name: 'IRON PLATING', desc: 'Hull max +15', mod: 'hull' },
+  { id: 'tanks', name: 'DEEP TANKS', desc: 'Fuel max +15', mod: 'fuel' },
+  { id: 'bees', name: 'LANTERN BEES', desc: '+1 escort drone (max 3)', mod: 'bees' },
+  { id: 'wide', name: 'WIDE LENS', desc: 'Scan range +20%', mod: 'range' },
+  { id: 'scoop', name: 'LUCKY SCOOP', desc: 'Surveys pay +25% credits', mod: 'luck' },
+  { id: 'coil', name: 'SHIELD COIL', desc: 'Flare damage halved', mod: 'shield' },
+  { id: 'hands', name: 'STEADY HANDS', desc: 'Thrust +10%', mod: 'thrust' },
+  { id: 'ear', name: 'ECHO EAR', desc: '+1 discovery per survey', mod: 'ear' },
+];
+
+// --- job board: 3 fixed jobs, checked on every survey/dock ---
+export const JOBS = [
+  { id: 'ferry', title: 'FERRY THE CHART-SCRIBE', desc: 'Survey Halcyon-12 · by Sol 20', reward: 80 },
+  { id: 'salvage', title: 'SALVAGE 40 METAL', desc: 'Hold 40 metal · any Sol', reward: 60 },
+  { id: 'outer', title: 'CHART THE OUTER RING', desc: 'Survey Brine-16, Fable-17, Hush-21 · by Sol 40', reward: 100 },
+];
+
+// --- station market: sell resources while docked (T opens the market,
+// keys 1-7 sell all of one resource). Prices drift each sol around a base.
+export const MARKET_BASE = {
+  metal: 3, crystal: 4, bio: 3, gas: 4, alloy: 5, data: 5, ice: 6,
+};
 
 // --- station ---
 export const STATION_ORBIT = 195;
@@ -52,97 +99,142 @@ export const FLARE_CYCLE = 55; // s between flares
 export const FLARE_FIRST_AT = 50; // s into the mission
 export const FLARE_DAMAGE = 5; // hull/s while exposed
 export const FLARE_SHIELD_RANGE = 300; // px from the sun: inside is safe
+export const MINE_COUNT = 10;
+export const MINE_DAMAGE = 10;
+export const MINE_TRIGGER_RANGE = 46;
+
+// --- the comet Moth: one fast visitor on a wide orbit, surveyable once ---
+export const COMET_ORBIT = 2920;
+export const COMET_SIZE = 22;
+export const COMET_YIELD = { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 8, ice: 14 };
 
 // --- the system ---
 export const SUN_RADIUS = 70;
 
-// Planets are fixed by design so every run surveys the same fourteen worlds.
-// yield: what a finished survey banks. flavor: the discovery line the log prints.
-// fragment: this world hides one of the three Ancient Beacon fragments.
+// Planets are fixed by design so every run surveys the same twenty worlds.
+// yield: what a finished survey banks. flavor: the discovery line the log
+// prints. lore: one line from the First Crew, logged when surveyed.
+// echo: this world hides one of the nine Echoes. crew: whose XP the survey earns.
 export const PLANETS = [
   {
     id: 'keth', name: 'Keth-2', orbit: 365, size: 30, angle: 0.6,
     color: '#c07a3e', dark: '#7d4a22', accent: '#e8a860',
-    kind: 'Rust dunes', yield: { metal: 14, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 0 },
-    flavor: 'Ferric dunes',
+    kind: 'Rust dunes', yield: { metal: 14, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 0, ice: 0 },
+    flavor: 'Ferric dunes', lore: '"Keth keeps the rust. We keep the chart." — First Crew, log 12', crew: 'bex',
   },
   {
     id: 'vela', name: 'Vela-3', orbit: 565, size: 38, angle: 2.4,
     color: '#4fc4b8', dark: '#2a7a72', accent: '#8fe8dd',
-    kind: 'Crystal vents', yield: { metal: 0, crystal: 12, bio: 0, gas: 6, alloy: 0, data: 0 },
-    flavor: 'Crystal vents', fragment: true,
+    kind: 'Crystal vents', yield: { metal: 0, crystal: 12, bio: 0, gas: 6, alloy: 0, data: 0, ice: 0 },
+    flavor: 'Crystal vents', lore: '"The vents sing when the wind is right. Record it." — First Crew, log 31', crew: 'ilya', echo: true,
   },
   {
     id: 'iro', name: 'Iro-4', orbit: 785, size: 32, angle: 4.1,
     color: '#7fc95a', dark: '#4a7d33', accent: '#b5e89a',
-    kind: 'Spore meadows', yield: { metal: 0, crystal: 0, bio: 10, gas: 0, alloy: 0, data: 6 },
-    flavor: 'Spore meadows',
+    kind: 'Spore meadows', yield: { metal: 0, crystal: 0, bio: 10, gas: 0, alloy: 0, data: 6, ice: 0 },
+    flavor: 'Spore meadows', lore: '"Spores on the wind. Mara would have loved this one." — First Crew, log 7', crew: 'mara', echo: true,
   },
   {
     id: 'nym', name: 'Nym-5', orbit: 1015, size: 44, angle: 5.3,
     color: '#b98ad4', dark: '#6f4d86', accent: '#ddb8f0',
-    kind: 'Glass reefs', yield: { metal: 10, crystal: 8, bio: 0, gas: 0, alloy: 6, data: 0 },
-    flavor: 'Glass reefs',
+    kind: 'Glass reefs', yield: { metal: 10, crystal: 8, bio: 0, gas: 0, alloy: 6, data: 0, ice: 0 },
+    flavor: 'Glass reefs', lore: '"Glass that grows. We mapped every reef twice." — First Crew, log 19', crew: 'ilya',
   },
   {
     id: 'tal', name: 'Tal-6', orbit: 1265, size: 36, angle: 1.5,
     color: '#9fc4e8', dark: '#5d7fa3', accent: '#cfe6fa',
-    kind: 'Frozen tide-pools', yield: { metal: 6, crystal: 0, bio: 12, gas: 8, alloy: 0, data: 0 },
-    flavor: 'Frozen tide-pools',
+    kind: 'Frozen tide-pools', yield: { metal: 6, crystal: 0, bio: 12, gas: 8, alloy: 0, data: 0, ice: 6 },
+    flavor: 'Frozen tide-pools', lore: '"The tide comes in frozen. Bring a warm coat." — First Crew, log 3', crew: 'mara', echo: true,
   },
   {
     id: 'ossa', name: 'Ossa-7', orbit: 1525, size: 48, angle: 3.5,
     color: '#e0a83c', dark: '#8a6420', accent: '#f5cd7d',
-    kind: 'Amber caverns', yield: { metal: 0, crystal: 10, bio: 8, gas: 0, alloy: 8, data: 0 },
-    flavor: 'Amber caverns', fragment: true,
+    kind: 'Amber caverns', yield: { metal: 0, crystal: 10, bio: 8, gas: 0, alloy: 8, data: 0, ice: 0 },
+    flavor: 'Amber caverns', lore: '"Amber holds the light of older suns. So do we." — First Crew, log 44', crew: 'bex', echo: true,
   },
   {
     id: 'pyra', name: 'Pyra-8', orbit: 1680, size: 34, angle: 0.2,
     color: '#e85d3c', dark: '#8a2f18', accent: '#ff9a70',
-    kind: 'Volcanic flows', yield: { metal: 12, crystal: 0, bio: 0, gas: 10, alloy: 0, data: 0 },
-    flavor: 'Volcanic flows',
+    kind: 'Volcanic flows', yield: { metal: 12, crystal: 0, bio: 0, gas: 10, alloy: 0, data: 0, ice: 0 },
+    flavor: 'Volcanic flows', lore: '"Pyra does not sleep. Neither do we, tonight." — First Crew, log 26', crew: 'bex', echo: true,
   },
   {
     id: 'sable', name: 'Sable-9', orbit: 1820, size: 30, angle: 1.9,
     color: '#c9b48a', dark: '#7a6a45', accent: '#ecd9a8',
-    kind: 'Dust seas', yield: { metal: 8, crystal: 0, bio: 6, gas: 0, alloy: 0, data: 8 },
-    flavor: 'Dust seas',
+    kind: 'Dust seas', yield: { metal: 8, crystal: 0, bio: 6, gas: 0, alloy: 0, data: 8, ice: 0 },
+    flavor: 'Dust seas', lore: '"Dust gets in everything. The chart stays clean." — First Crew, log 9', crew: 'ilya',
   },
   {
     id: 'cinder', name: 'Cinder-10', orbit: 1950, size: 28, angle: 3.1,
     color: '#8a8fa8', dark: '#4d5266', accent: '#b8bdd4',
-    kind: 'Ash plains', yield: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 12, data: 6 },
-    flavor: 'Ash plains',
+    kind: 'Ash plains', yield: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 12, data: 6, ice: 0 },
+    flavor: 'Ash plains', lore: '"Ash, and under it, alloy. The system provides." — First Crew, log 15', crew: 'bex',
   },
   {
     id: 'mire', name: 'Mire-11', orbit: 2070, size: 40, angle: 4.6,
     color: '#5a9e6a', dark: '#335e3d', accent: '#8fd4a0',
-    kind: 'Bog continents', yield: { metal: 0, crystal: 0, bio: 14, gas: 6, alloy: 0, data: 0 },
-    flavor: 'Bog continents',
+    kind: 'Bog continents', yield: { metal: 0, crystal: 0, bio: 14, gas: 6, alloy: 0, data: 0, ice: 0 },
+    flavor: 'Bog continents', lore: '"The bog remembers every footstep. Ours included." — First Crew, log 21', crew: 'mara',
   },
   {
     id: 'halcyon', name: 'Halcyon-12', orbit: 2180, size: 46, angle: 5.7,
     color: '#6a8fd4', dark: '#3a548a', accent: '#a8c4f0',
-    kind: 'Sapphire oceans', yield: { metal: 0, crystal: 12, bio: 8, gas: 0, alloy: 0, data: 0 },
-    flavor: 'Sapphire oceans', fragment: true,
+    kind: 'Sapphire oceans', yield: { metal: 0, crystal: 12, bio: 8, gas: 0, alloy: 0, data: 0, ice: 4 },
+    flavor: 'Sapphire oceans', lore: '"Blue as the day we left home. Keep going." — First Crew, log 40', crew: 'ilya', echo: true,
   },
   {
     id: 'zephyr', name: 'Zephyr-13', orbit: 2290, size: 32, angle: 1.1,
     color: '#d4e8e8', dark: '#7a9e9e', accent: '#f0ffff',
-    kind: 'Cloud decks', yield: { metal: 0, crystal: 0, bio: 0, gas: 14, alloy: 6, data: 0 },
-    flavor: 'Cloud decks',
+    kind: 'Cloud decks', yield: { metal: 0, crystal: 0, bio: 0, gas: 14, alloy: 6, data: 0, ice: 0 },
+    flavor: 'Cloud decks', lore: '"Clouds you can walk on, if you trust them." — First Crew, log 33', crew: 'bex',
   },
   {
     id: 'onyx', name: 'Onyx-14', orbit: 2400, size: 36, angle: 2.8,
     color: '#5e4a7a', dark: '#33254d', accent: '#9a7fc4',
-    kind: 'Obsidian spires', yield: { metal: 0, crystal: 8, bio: 0, gas: 0, alloy: 10, data: 6 },
-    flavor: 'Obsidian spires',
+    kind: 'Obsidian spires', yield: { metal: 0, crystal: 8, bio: 0, gas: 0, alloy: 10, data: 6, ice: 0 },
+    flavor: 'Obsidian spires', lore: '"Black spires, bright stars. The chart grows." — First Crew, log 28', crew: 'ilya',
   },
   {
     id: 'lumen', name: 'Lumen-15', orbit: 2520, size: 42, angle: 4.9,
     color: '#f0d47a', dark: '#8a7a3a', accent: '#fff0a8',
-    kind: 'Golden shallows', yield: { metal: 6, crystal: 6, bio: 6, gas: 0, alloy: 0, data: 10 },
-    flavor: 'Golden shallows',
+    kind: 'Golden shallows', yield: { metal: 6, crystal: 6, bio: 6, gas: 0, alloy: 0, data: 10, ice: 0 },
+    flavor: 'Golden shallows', lore: '"Gold water, gold light. Home is somewhere past it." — First Crew, log 48', crew: 'mara',
+  },
+  {
+    id: 'brine', name: 'Brine-16', orbit: 2640, size: 34, angle: 0.9,
+    color: '#d4a8a8', dark: '#8a5a5a', accent: '#f0c8c8',
+    kind: 'Salt flats', yield: { metal: 10, crystal: 0, bio: 6, gas: 0, alloy: 0, data: 0, ice: 10 },
+    flavor: 'Salt flats', lore: '"Salt on the wind, salt on the glass. We press on." — First Crew, log 52', crew: 'bex',
+  },
+  {
+    id: 'fable', name: 'Fable-17', orbit: 2760, size: 38, angle: 2.2,
+    color: '#a8d4a8', dark: '#5a8a5a', accent: '#c8f0c8',
+    kind: 'Story stones', yield: { metal: 0, crystal: 6, bio: 0, gas: 0, alloy: 0, data: 12, ice: 4 },
+    flavor: 'Story stones', lore: '"The stones tell stories if you listen long enough." — First Crew, log 55', crew: 'ilya', echo: true,
+  },
+  {
+    id: 'wren', name: 'Wren-18', orbit: 2880, size: 30, angle: 3.8,
+    color: '#e8c85a', dark: '#8a7a2a', accent: '#ffe89a',
+    kind: 'Feather fields', yield: { metal: 0, crystal: 0, bio: 12, gas: 8, alloy: 0, data: 0, ice: 0 },
+    flavor: 'Feather fields', lore: '"Soft as a wren’s wing, and just as brave." — First Crew, log 58', crew: 'mara',
+  },
+  {
+    id: 'kite', name: 'Kite-19', orbit: 3000, size: 36, angle: 5.0,
+    color: '#7ab8e8', dark: '#3a6a8a', accent: '#a8d4f0',
+    kind: 'Wind sails', yield: { metal: 0, crystal: 0, bio: 0, gas: 12, alloy: 6, data: 0, ice: 6 },
+    flavor: 'Wind sails', lore: '"The sails catch more than wind out here." — First Crew, log 61', crew: 'ilya', echo: true,
+  },
+  {
+    id: 'ember', name: 'Ember-20', orbit: 3120, size: 40, angle: 0.5,
+    color: '#e89a3c', dark: '#8a5a1a', accent: '#ffcf7d',
+    kind: 'Coal gardens', yield: { metal: 12, crystal: 0, bio: 0, gas: 0, alloy: 10, data: 4, ice: 0 },
+    flavor: 'Coal gardens', lore: '"Embers that never go out. A good omen." — First Crew, log 64', crew: 'bex',
+  },
+  {
+    id: 'hush', name: 'Hush-21', orbit: 3240, size: 44, angle: 2.9,
+    color: '#9a9ac4', dark: '#4a4a7a', accent: '#c8c8f0',
+    kind: 'Silent seas', yield: { metal: 0, crystal: 0, bio: 4, gas: 0, alloy: 0, data: 10, ice: 14 },
+    flavor: 'Silent seas', lore: '"The quietest sea in the system — and the loudest Echo." — First Crew, log 67', crew: 'mara', echo: true,
   },
 ];
 
@@ -161,39 +253,62 @@ export const RESOURCES = [
   { key: 'gas', label: 'GAS', color: '#c9a8f0' },
   { key: 'alloy', label: 'ALLOY', color: '#f0d47a' },
   { key: 'data', label: 'DATA', color: '#7fd4ff' },
+  { key: 'ice', label: 'ICE', color: '#a8e8f0' },
 ];
 
 // Events: triggered by survey count. Each has two choices; the world applies
-// the chosen effect. IDs are ours, the fiction is the beacon hunt.
+// the chosen effect. All five are ours: a singing derelict, a stowaway with
+// a hand-drawn chart, a ghost signal in our own call-sign, a comet trailing
+// old mail, and a warm seed vault jettisoned decades ago.
 export const EVENTS = [
   {
-    id: 'derelict',
+    id: 'choir',
     atSurveys: 3,
-    title: 'DERELICT FREIGHTER',
-    text: 'A dead freighter drifts near your course. Its hold is sealed — but its beacon blinks.',
+    title: 'THE SILENT CHOIR',
+    text: 'A derelict hums one low note, over and over. Something aboard is still singing.',
     choices: [
-      { label: 'Board it', effect: 'board', desc: '+30 cr · +2 discoveries · hull -6' },
-      { label: 'Leave it', effect: 'leave', desc: 'No risk · no reward' },
+      { label: 'Record the song', effect: 'record', desc: '+40 cr · +2 discoveries · hull -4' },
+      { label: 'Salvage the hull', effect: 'salvage', desc: '+20 cr · +6 metal · hull -8' },
     ],
   },
   {
-    id: 'pirate',
-    atSurveys: 7,
-    title: 'PIRATE INTERCEPT',
-    text: 'A raider cuts across your bow: "Hand over half your cargo — or fight."',
+    id: 'stowaway',
+    atSurveys: 6,
+    title: 'STOWAWAY IN THE HOLD',
+    text: 'A stowaway wakes in the cargo bay, offering a star-chart she drew from memory.',
     choices: [
-      { label: 'Pay them off', effect: 'pay', desc: '-25% credits · safe passage' },
-      { label: 'Outrun them', effect: 'run', desc: 'Burn 15 fuel · keep everything' },
+      { label: 'Take her aboard', effect: 'aboard', desc: 'Crew +1 XP each · +2 discoveries' },
+      { label: 'Trade her chart', effect: 'trade', desc: '+50 cr · no discoveries' },
     ],
   },
   {
-    id: 'storm',
-    atSurveys: 11,
-    title: 'ION STORM',
-    text: 'An ion storm is rolling in from the outer belt. Your scanner can ride it — or hide.',
+    id: 'ghost',
+    atSurveys: 9,
+    title: 'GHOST SIGNAL',
+    text: 'Your own call-sign, broadcast back at you from an empty orbit. Nobody is there.',
     choices: [
-      { label: 'Ride the storm', effect: 'ride', desc: '+40 cr · +2 discoveries · hull -8' },
-      { label: 'Shelter behind a rock', effect: 'hide', desc: 'Lose 1 sol · hull safe' },
+      { label: 'Answer it', effect: 'answer', desc: '+3 discoveries · +30 cr' },
+      { label: 'Jam it', effect: 'jam', desc: 'Lose 1 sol · hull safe' },
+    ],
+  },
+  {
+    id: 'comet',
+    atSurveys: 12,
+    title: 'COMET MOTH',
+    text: 'The comet Moth crosses your path, trailing ice and old mail from the First Crew.',
+    choices: [
+      { label: 'Harvest its tail', effect: 'harvest', desc: '+14 ice · +20 cr · fuel -10' },
+      { label: 'Follow its mail', effect: 'mail', desc: '+4 discoveries · +10 cr' },
+    ],
+  },
+  {
+    id: 'seedvault',
+    atSurveys: 15,
+    title: 'SEED VAULT',
+    text: 'A seed vault, jettisoned decades ago, still warm inside. Something in it is alive.',
+    choices: [
+      { label: 'Plant the seeds', effect: 'plant', desc: '+20 bio · +2 discoveries' },
+      { label: 'Sell the vault', effect: 'sell', desc: '+80 cr · hull -4' },
     ],
   },
 ];
