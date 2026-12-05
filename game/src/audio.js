@@ -1,17 +1,65 @@
-// Lumen Drift — sound, synthesised with WebAudio. No audio files, no network:
-// short beeps for scans, a little arpeggio for a discovery, a low alarm for
-// flares and hits. Silent until the first user gesture creates the context.
+// Lumen Drift — sound: synthesised WebAudio SFX plus bundled music loops.
+// Music files live under game/audio/ (local files only, no network):
+//   title.mp3  — "Frozen Star" by Kevin MacLeod (CC-BY 4.0), trimmed to 75 s
+//   flight.mp3 — "Space 1990" by Kevin MacLeod (CC-BY 4.0), trimmed to 90 s
+//   combat.mp3 — "Space Fighter Loop" by Kevin MacLeod (CC-BY 4.0), full loop
+// Full credits: game/src/AUDIO-CREDITS.md. Music starts only after a user
+// gesture (browser autoplay rule); U mutes, V cycles the volume.
 
 let ctx = null;
 let muted = false;
+let volume = 0.6;
+let musicEl = null;
+let musicTrack = null;
 
 export function isMuted() {
   return muted;
 }
 
+export function getVolume() {
+  return volume;
+}
+
 export function toggleMute() {
   muted = !muted;
+  if (musicEl) musicEl.muted = muted;
   return muted;
+}
+
+export function cycleVolume() {
+  volume = volume >= 1 ? 0.3 : volume >= 0.6 ? 1 : 0.6;
+  if (musicEl) musicEl.volume = volume;
+  return volume;
+}
+
+export function setMusicTrack(track) {
+  // track: 'title' | 'flight' | 'combat' | null. Only runs after a gesture.
+  if (muted) return;
+  if (track === musicTrack && musicEl && !musicEl.paused) return;
+  try {
+    if (!musicEl) {
+      musicEl = new Audio();
+      musicEl.loop = true;
+      musicEl.volume = volume;
+      musicEl.preload = 'auto';
+    }
+    if (track === null) {
+      musicEl.pause();
+      musicTrack = null;
+      return;
+    }
+    const src = `./audio/${track}.mp3`;
+    if (musicEl.getAttribute('src') !== src) musicEl.setAttribute('src', src);
+    musicTrack = track;
+    const p = musicEl.play();
+    if (p && typeof p.catch === 'function') p.catch(() => { /* autoplay blocked until a gesture */ });
+  } catch {
+    // Music is garnish: never let it break the game.
+  }
+}
+
+export function stopMusic() {
+  setMusicTrack(null);
 }
 
 function audio() {
@@ -74,4 +122,34 @@ export function playWin() {
   tone(659, 0.15, 'sine', 0.08, 0.12);
   tone(784, 0.15, 'sine', 0.08, 0.24);
   tone(1047, 0.4, 'sine', 0.09, 0.36);
+}
+
+export function playCard() {
+  tone(660, 0.08, 'triangle', 0.09);
+  tone(990, 0.12, 'triangle', 0.07, 0.05);
+}
+
+export function playDraft() {
+  tone(392, 0.1, 'sine', 0.08);
+  tone(523, 0.1, 'sine', 0.08, 0.08);
+  tone(659, 0.18, 'sine', 0.08, 0.16);
+}
+
+export function playClick() {
+  tone(1200, 0.04, 'sine', 0.04);
+}
+
+export function playThrust() {
+  tone(160, 0.12, 'sawtooth', 0.03);
+}
+
+export function playPickup() {
+  tone(880, 0.08, 'sine', 0.06);
+  tone(1174, 0.14, 'sine', 0.06, 0.06);
+}
+
+export function playLose() {
+  tone(330, 0.25, 'sine', 0.08);
+  tone(262, 0.25, 'sine', 0.08, 0.22);
+  tone(196, 0.5, 'sine', 0.08, 0.44);
 }

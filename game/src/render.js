@@ -10,6 +10,7 @@ import {
   MISSION_DEADLINE_SOLS, RESOURCES, SCAN_RANGE_PAD, SUN_RADIUS,
   UPGRADES, VIEW_H, VIEW_W, formatTime,
 } from './config.js';
+import { CARDS, RARITY_COLOR, cardById } from './cards.js';
 import {
   crewLevel, crewMood, distance, fuelMax, hullMax, marketPrice, moodCause,
   nearStation, nearestPlanet, objectiveLine, roomLevel, scoreOf, solOf,
@@ -498,6 +499,236 @@ function drawCrewFace(ctx, x, y, mood) {
   ctx.stroke();
 }
 
+
+function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
+  const up = entry?.up === true;
+  const cost = card.cost;
+  ctx.fillStyle = selected ? 'rgba(240,212,122,0.22)' : 'rgba(8,12,24,0.85)';
+  roundRect(ctx, x, y, w, h, 8);
+  ctx.fill();
+  ctx.strokeStyle = RARITY_COLOR[card.rarity] || '#c8d4ff';
+  ctx.lineWidth = selected ? 3 : 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#7fd4ff';
+  ctx.font = 'bold 15px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`⚡${cost}`, x + 8, y + 14);
+  ctx.fillStyle = RARITY_COLOR[card.rarity] || '#e8eeff';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText(`${card.icon} ${card.name}${up ? '+' : ''}`, x + 8, y + 36);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '11px monospace';
+  ctx.fillText(`${card.type} · ${card.rarity}`, x + 8, y + 54);
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '11px monospace';
+  const words = card.desc.split(' ');
+  const lines = [''];
+  for (const word of words) {
+    const cur = lines[lines.length - 1];
+    if (cur.length === 0) lines[lines.length - 1] = word;
+    else if (cur.length + 1 + word.length <= 22) lines[lines.length - 1] = `${cur} ${word}`;
+    else lines.push(word);
+  }
+  lines.slice(0, 2).forEach((line, i) => ctx.fillText(line, x + 8, y + 72 + i * 14));
+  if (index !== null && index !== undefined) {
+    ctx.fillStyle = '#8fe8dd';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(`[${index + 1}]`, x + w - 26, y + 14);
+  }
+}
+
+function drawHand(ctx, world) {
+  if (world.phase !== 'playing' || world.event !== null || world.draft !== null
+    || world.encounter !== null || world.marketOpen || world.cardsOpen) return;
+  const hand = world.cards.hand;
+  if (hand.length === 0) return;
+  const cw = 168;
+  const ch = 96;
+  const gap = 10;
+  const total = hand.length * cw + (hand.length - 1) * gap;
+  const x0 = (VIEW_W - total) / 2;
+  const y = VIEW_H - ch - 34;
+  ctx.fillStyle = 'rgba(5,8,18,0.55)';
+  roundRect(ctx, x0 - 12, y - 22, total + 24, ch + 34, 10);
+  ctx.fill();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`HAND — press 1-${hand.length} to play · ⚡ ${world.cards.energy}/${world.cards.energyMax} energy · C = collection`, x0, y - 10);
+  hand.forEach((entry, i) => {
+    const card = cardById(entry.cardId);
+    if (card) drawMiniCard(ctx, x0 + i * (cw + gap), y, cw, ch, card, entry, i, false);
+  });
+}
+
+function drawEncounter(ctx, world) {
+  const enc = world.encounter;
+  if (!enc) return;
+  ctx.fillStyle = 'rgba(3,5,12,0.72)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const px = (VIEW_W - 980) / 2;
+  const py = 120;
+  ctx.fillStyle = 'rgba(5,8,18,0.95)';
+  roundRect(ctx, px, py, 980, 180, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,107,94,0.7)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ff6b5e';
+  ctx.font = 'bold 26px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`⚔ ${enc.def.title} — ${enc.def.name}`, VIEW_W / 2, py + 34);
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '14px monospace';
+  ctx.fillText(enc.def.text, VIEW_W / 2, py + 66);
+  const bw = 420;
+  ctx.fillStyle = 'rgba(8,12,24,0.8)';
+  roundRect(ctx, (VIEW_W - bw) / 2, py + 84, bw, 20, 5);
+  ctx.fill();
+  ctx.fillStyle = '#ff6b5e';
+  roundRect(ctx, (VIEW_W - bw) / 2 + 2, py + 86, Math.max(0, (enc.hp / enc.max) * (bw - 4)), 16, 4);
+  ctx.fill();
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText(`HP ${Math.max(0, enc.hp)}/${enc.max}`, VIEW_W / 2, py + 94);
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = '13px monospace';
+  ctx.fillText(enc.intent === 'attack' ? `Intent: ATTACK ${enc.def.atk} next turn` : 'Intent: BRACE (+6 HP)', VIEW_W / 2, py + 128);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.fillText(`Turn ${enc.turn} · your block ${world.block} · press X to end turn · press 0 to flee (-6 hull, -10 fuel)`, VIEW_W / 2, py + 154);
+  // Hand, big, in the middle of the frame.
+  const hand = world.cards.hand;
+  const cw = 168;
+  const ch = 110;
+  const gap = 12;
+  const total = hand.length * cw + (hand.length - 1) * gap;
+  const x0 = (VIEW_W - total) / 2;
+  const y = 340;
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 13px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`YOUR HAND — ⚡ ${world.cards.energy}/${world.cards.energyMax} energy · press 1-${hand.length} to play a card`, x0, y - 14);
+  hand.forEach((entry, i) => {
+    const card = cardById(entry.cardId);
+    if (card) drawMiniCard(ctx, x0 + i * (cw + gap), y, cw, ch, card, entry, i, false);
+  });
+  ctx.fillStyle = '#7f8fc9';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('Synergy: play a SCAN card, then a STRIKE hits +6 · play a SHIELD, then a REPAIR heals +6', VIEW_W / 2, y + ch + 26);
+}
+
+function drawCardsView(ctx, world) {
+  if (!world.cardsOpen) return;
+  ctx.fillStyle = 'rgba(3,5,12,0.7)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const px = 90;
+  const py = 110;
+  const pw = VIEW_W - 180;
+  const ph = 500;
+  ctx.fillStyle = 'rgba(5,8,18,0.96)';
+  roundRect(ctx, px, py, pw, ph, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143,232,221,0.6)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 22px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('◆ CARD COLLECTION ◆', VIEW_W / 2, py + 28);
+  const counts = {};
+  for (const e of [...world.cards.deck, ...world.cards.hand, ...world.cards.discard, ...world.cards.exhaust]) {
+    counts[e.cardId] = (counts[e.cardId] ?? 0) + 1;
+  }
+  const owned = Object.keys(counts).length;
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '13px monospace';
+  ctx.fillText(`Deck ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · ${owned}/30 in collection · B = remove a card (30cr, at station) · N = upgrade a card (40cr, at station) · C to close`, VIEW_W / 2, py + 54);
+  const cw = 168;
+  const ch = 62;
+  const gapX = 12;
+  const gapY = 10;
+  const cols = 6;
+  CARDS.forEach((card, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = px + 24 + col * (cw + gapX);
+    const y = py + 76 + row * (ch + gapY);
+    const n = counts[card.id] ?? 0;
+    ctx.fillStyle = n > 0 ? 'rgba(143,232,221,0.14)' : 'rgba(120,130,160,0.08)';
+    roundRect(ctx, x, y, cw, ch, 8);
+    ctx.fill();
+    ctx.strokeStyle = n > 0 ? RARITY_COLOR[card.rarity] : 'rgba(120,130,160,0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = n > 0 ? '#e8eeff' : '#7f8fc9';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${card.icon} ${card.name}`, x + 8, y + 16);
+    ctx.fillStyle = '#c8d4ff';
+    ctx.font = '11px monospace';
+    ctx.fillText(`${card.type} · ${card.rarity} · ⚡${card.cost}`, x + 8, y + 34);
+    ctx.fillStyle = n > 0 ? '#f0d47a' : '#5d6a8a';
+    ctx.fillText(n > 0 ? `owned ×${n}` : 'not yet found', x + 8, y + 50);
+  });
+}
+
+function drawFx(ctx, world, camX, camY, zoom) {
+  // Expanding rings (scan, card play, pulse, upgrade).
+  for (const r of world.rings) {
+    const sx = (r.x - camX) * zoom + VIEW_W / 2;
+    const sy = (r.y - camY) * zoom + VIEW_H / 2;
+    const alpha = Math.max(0, 1 - r.life / r.maxLife);
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r.r * zoom, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // Floating texts (gains, damage, level-ups, job rewards).
+  for (const t of world.fxText) {
+    const sx = (t.x - camX) * zoom + VIEW_W / 2;
+    const sy = (t.y - camY) * zoom + VIEW_H / 2;
+    const alpha = Math.max(0, 1 - t.life / t.maxLife);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = t.color;
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.text, sx, sy);
+  }
+  ctx.globalAlpha = 1;
+  // Full-screen flash (hull hit, flare, Echo, win/lose).
+  if (world.flash && world.time < world.flash.until) {
+    const total = 0.5;
+    const left = world.flash.until - world.time;
+    ctx.globalAlpha = Math.max(0, Math.min(1, left / total));
+    ctx.fillStyle = world.flash.color;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.globalAlpha = 1;
+  }
+  // Low fuel / low hull: pulsing warning border (cheap, always readable).
+  const danger = world.ship.fuel < 25 || world.ship.hull < 30;
+  if (danger && world.phase === 'playing') {
+    const pulse = 0.25 + 0.2 * Math.sin(world.time * 5);
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#ff6b5e';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(3, 3, VIEW_W - 6, VIEW_H - 6);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ff6b5e';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(world.ship.fuel < 25 ? '⚠ LOW FUEL — DOCK AT THE STATION ⚠' : '⚠ HULL CRITICAL ⚠', VIEW_W / 2, 132);
+  }
+}
+
 function drawHud(ctx, world) {
   // Three-row top bar: row 1 title/objective + fuel/hull, row 2 all seven
   // resources + credits / score / sol / Echoes / discoveries / worlds,
@@ -577,7 +808,7 @@ function drawHud(ctx, world) {
   ctx.fillText(`MARKET ${ticker}`, cx, 90);
   ctx.fillStyle = '#8fe8dd';
   ctx.textAlign = 'right';
-  ctx.fillText(`DRONES ×${world.drones || 0} · PULSE ×${world.pulseLeft}`, VIEW_W - 14, 90);
+  ctx.fillText(`DECK ${world.cards.deck.length} · HAND ${world.cards.hand.length} · ⚡ ${world.cards.energy}/${world.cards.energyMax} · BLOCK ${world.block} · DRONES ×${world.drones || 0} · PULSE ×${world.pulseLeft}`, VIEW_W - 14, 90);
   ctx.textAlign = 'left';
 
   if (world.flare.state !== 'quiet') {
@@ -707,7 +938,7 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · 1-7 upgrades at station';
+  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · 1-5 play a card · C deck · U mute';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
     hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}`;
@@ -999,10 +1230,10 @@ function drawDraft(ctx, world) {
   ctx.font = 'bold 24px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`◆ LEVEL UP — CHOOSE 1 OF 3 ◆`, VIEW_W / 2, py + 36);
+  ctx.fillText(`◆ CARD DRAFT — CHOOSE 1 OF 3 ◆`, VIEW_W / 2, py + 36);
   ctx.fillStyle = '#c8d4ff';
   ctx.font = '14px monospace';
-  ctx.fillText(`After ${world.draft.forSurveys} surveys — press 1, 2 or 3`, VIEW_W / 2, py + 66);
+  ctx.fillText(world.draft.fromEncounter ? `Victory draft — press 1, 2 or 3 to add a card to your deck` : `After ${world.draft.forSurveys} surveys — press 1, 2 or 3 to add a card to your deck`, VIEW_W / 2, py + 66);
   world.draft.cards.forEach((c, i) => {
     const bx = px + 30 + i * 330;
     ctx.fillStyle = 'rgba(143, 232, 221, 0.14)';
@@ -1018,7 +1249,7 @@ function drawDraft(ctx, world) {
     ctx.fillText(c.desc, bx + 150, py + 170);
     ctx.fillStyle = '#7f8fc9';
     ctx.font = '12px monospace';
-    ctx.fillText('picked already: ' + (world.mods[c.mod] || 0), bx + 150, py + 210);
+    ctx.fillText(`⚡${c.cost} · ${c.type} · ${c.rarity}`, bx + 150, py + 210);
   });
 }
 
@@ -1108,6 +1339,7 @@ export function render(ctx, world, input) {
         `Haul: ${RESOURCES.map((r) => `${r.label} ${world.resources[r.key]}`).join(' · ')}`,
         `Crew: ILYA Lv${crewLevel(world, 'ilya')} · BEX Lv${crewLevel(world, 'bex')} · MARA Lv${crewLevel(world, 'mara')} · drones ${world.drones || 0}`,
         `Scans ${world.stats.scans} · events ${world.stats.events} · drafts ${world.draftsDone} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
+        `Deck: ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · played ${world.cards.played} · encounters won ${world.cards.encountersWon} · best run score ${world.bestRun ? world.bestRun.score : scoreOf(world)}`,
         '',
         'Press R to fly again',
       ], '#f0d47a');
@@ -1115,6 +1347,7 @@ export function render(ctx, world, input) {
       overlay(ctx, 'MISSION LOST', [
         world.loseReason,
         `Surveyed ${world.surveyedCount}/20 worlds · Echoes ${world.echoShards}/9 · score ${scoreOf(world)}`,
+        `Deck: ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · played ${world.cards.played} · encounters won ${world.cards.encountersWon}`,
         '',
         'Press R to try again',
       ], '#ff6b5e');
@@ -1129,18 +1362,33 @@ export function render(ctx, world, input) {
   drawEvent(ctx, world);
   drawMarket(ctx, world);
   drawDraft(ctx, world);
+  drawEncounter(ctx, world);
+  drawCardsView(ctx, world);
+  drawHand(ctx, world);
+  drawFx(ctx, world, camX, camY, zoom);
 
   if (world.phase === 'title') {
+    const bestLine = world.bestRun
+      ? `Best run: score ${world.bestRun.score} · ${world.bestRun.worlds}/20 worlds · ${world.bestRun.echoes}/9 Echoes · deck ${world.bestRun.deckSize} cards`
+      : 'No run yet — your first flight writes the record';
+    const unlockLine = world.bestRun
+      ? `Unlocked starters: ${(world.cards.deck.length > 10 ? 'LANTERN BEE / ECHO EAR / VOID LANCE (as earned)' : 'none yet — survey 10 worlds, recover 5 Echoes, or score 8000 to unlock')}`
+      : 'Unlocks: survey 10 worlds · recover 5 Echoes · score 8000';
     overlay(ctx, 'LUMEN DRIFT', [
-      'THE FIRST CHART — recover the 9 Echoes of the First Crew, survey all 20',
-      'worlds, and bring their voices home by Sol 48. Forty years ago they',
-      'charted this system and never came back. Their logs are still out there.',
-      'Crew: ILYA (navigator) · BEX (engineer) · MARA (botanist). Every survey',
-      'earns them XP; every 2 surveys, draft 1 of 3 upgrades. Sell your haul',
-      'at the station market, take jobs from the board, and watch for Comet Moth.',
+      'THE FIRST CHART — a roguelike card game in space: recover the 9 Echoes',
+      'of the First Crew, survey all 20 worlds, and bring their voices home',
+      'by Sol 48. Forty years ago they charted this system and never came',
+      'back. Their logs are still out there.',
+      'Your deck is your ship: 10 starter cards, draft new ones after surveys',
+      'and victories, trim and upgrade them at the station card smith. Pirates,',
+      'storms and the Void Marauder are fought card by card — 3 energy a turn.',
+      bestLine,
+      unlockLine,
       '',
       'WASD / arrows — thrust & steer      SPACE — brake      F — pulse (once)',
       'E — scan a world up close      Click — mark a target      T — market & rooms',
+      '1-5 — play a card      C — card collection      X — end turn in combat',
+      'B — remove a card (station)      N — upgrade a card (station)      U — mute',
       'M — system map      P — pause      R — restart',
       '',
       'Press ENTER or click to launch',

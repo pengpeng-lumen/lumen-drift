@@ -36,13 +36,21 @@
     color: #4d5a80;
     font-size: 11px;
     text-align: center;
+    white-space: nowrap;
+  }
+  #mute-line {
+    color: #4d5a80;
+    font-size: 11px;
+    min-height: 13px;
+    text-align: center;
   }
 </style>
 </head>
 <body>
 <canvas id="game" width="1280" height="720"></canvas>
 <div id="status"></div>
-<div id="help">LUMEN DRIFT — recover 9 Echoes of the First Crew, survey 20 worlds, home by Sol 48 &middot; WASD thrust &middot; SPACE brake &middot; E scan &middot; M map &middot; T market &middot; F pulse &middot; P pause &middot; R restart</div>
+<div id="help">WASD thrust &middot; SPACE brake &middot; E scan &middot; M map &middot; T market &middot; F pulse &middot; 1-5 play a card &middot; C deck &middot; U mute &middot; V volume &middot; P pause &middot; R restart</div>
+<div id="mute-line"></div>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

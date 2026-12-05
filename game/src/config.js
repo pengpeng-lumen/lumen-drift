@@ -313,6 +313,19 @@ export const EVENTS = [
   },
 ];
 
+// --- card encounters (roguelike deckbuilder): turn-based fights that open
+// when a survey count is hit. Enemy intent rotates: attack, then brace.
+// Fleeing costs hull; winning drafts a new card into the deck.
+export const ENCOUNTERS = [
+  { id: 'corsair', atSurveys: 4, name: 'RUST CORSAIR', title: 'PIRATE AMBUSH', hp: 24, atk: 6, reward: 60, text: 'A rusted corsair cuts across your bow, guns out, demanding your cargo.' },
+  { id: 'herald', atSurveys: 10, name: 'STORM HERALD', title: 'ION STORM', hp: 40, atk: 9, reward: 100, text: 'A living storm coils around the ship, throwing charged hail at the hull.' },
+  { id: 'marauder', atSurveys: 16, name: 'VOID MARAUDER', title: 'ELITE — VOID MARAUDER', hp: 60, atk: 12, reward: 160, text: 'The Void Marauder — the pirate every chart warns about — drops out of the dark.' },
+];
+export const ENCOUNTER_HAND_SIZE = 5;
+export const ENCOUNTER_ENERGY = 3;
+export const CARD_SMITH_REMOVE_COST = 30;
+export const CARD_SMITH_UPGRADE_COST = 40;
+
 export function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   const m = Math.floor(s / 60);

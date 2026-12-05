@@ -1,15 +1,17 @@
 // Lumen Drift — boot and game loop. Serves the canvas at 1280x720, scales it to
 // the window, and steps the world at the display's refresh rate.
-// ?shot=cover|map|survey|win stages a frozen scene for screenshots: the world
+// ?shot=cover|map|cards|win stages a frozen scene for screenshots: the world
 // is built, staged, and then only rendered — never stepped — so the frame is
 // the same on every run.
+// Best-run record is kept in localStorage (title screen shows it); each run
+// is a fresh deck + map, and the record persists between runs.
 
 import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse } from './world.js';
-import { playAlarm, playDiscovery, playHit, playScanTick, playWin } from './audio.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary } from './world.js';
+import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
 const seed = Number(params.get('seed') ?? '1') || 1;
@@ -21,7 +23,25 @@ const ctx = canvas.getContext('2d');
 canvas.width = VIEW_W;
 canvas.height = VIEW_H;
 
-let world = createWorld(seed);
+const BEST_KEY = 'lumen-drift-best-run';
+function loadBest() {
+  try {
+    const raw = window.localStorage.getItem(BEST_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+function saveBest(summary) {
+  try {
+    const prev = loadBest();
+    if (!prev || summary.score > prev.score) window.localStorage.setItem(BEST_KEY, JSON.stringify(summary));
+  } catch {
+    // Storage is a nicety: never let it break the game.
+  }
+}
+
+let world = createWorld(seed, loadBest());
 const input = createInput(canvas);
 
 if (shotMode) {
@@ -57,6 +77,7 @@ let lastSurveyed = world.surveyedCount;
 let lastHull = world.ship.hull;
 let lastFlare = world.flare.state;
 let lastScan = null;
+let lastEncounter = null;
 let lastTime = performance.now();
 
 function frame(now) {
@@ -72,28 +93,66 @@ function frame(now) {
 
   // Edge actions.
   if (pressed.restart) {
-    world = createWorld(seed);
+    world = createWorld(seed, loadBest());
     lastPhase = world.phase;
     lastSurveyed = 0;
     lastHull = 100;
     lastFlare = 'quiet';
     lastScan = null;
+    lastEncounter = null;
+    setMusicTrack('title');
   }
-  if (pressed.launch && world.phase === 'title') launchWorld(world);
+  if (pressed.launch && world.phase === 'title') {
+    launchWorld(world);
+    setMusicTrack('flight');
+  }
+  if (pressed.volume) {
+    const v = cycleVolume();
+    if (!isMuted()) setMusicTrack(world.phase === 'title' ? 'title' : world.encounter ? 'combat' : 'flight');
+    playClick();
+  }
+  if (pressed.mute) {
+    const m = toggleMute();
+    if (m) setMusicTrack(null);
+    else setMusicTrack(world.phase === 'title' ? 'title' : world.encounter ? 'combat' : 'flight');
+  }
+  if (pressed.cards && (world.phase === 'playing' || world.phase === 'map')) {
+    toggleCardsView(world);
+    playClick();
+  }
   if (pressed.market && world.phase === 'playing') toggleMarket(world);
   if (pressed.pulse && world.phase === 'playing') {
     if (firePulse(world)) playDiscovery();
   }
-  // Draft first, then events (both ride on keys 1-3); market selling rides on
-  // keys 1-7 while the market panel is open; otherwise keys buy upgrades.
-  if (pressed.choice !== null && world.draft !== null) {
-    if (chooseDraft(world, pressed.choice)) playDiscovery();
+  // Encounter controls first (they own keys 1-5, X and 0 while open).
+  if (world.encounter !== null) {
+    if (pressed.choice !== null && pressed.choice < 5) {
+      if (playCard(world, pressed.choice)) playCardSound();
+    } else if (pressed.endTurn) {
+      endEncounterTurn(world);
+      playClick();
+    } else if (pressed.flee) {
+      fleeEncounter(world);
+      playHit();
+    }
+  } else if (pressed.choice !== null && world.draft !== null) {
+    if (chooseDraft(world, pressed.choice)) playDraft();
   } else if (pressed.choice !== null && world.event !== null) {
     if (chooseEvent(world, pressed.choice)) playDiscovery();
+  } else if (pressed.choice !== null && world.phase === 'playing' && !world.cardsOpen && !world.marketOpen) {
+    // Flight hand: keys 1-5 play a card from the hand.
+    if (playCard(world, pressed.choice)) playCardSound();
   } else if (pressed.upgrade !== null && world.marketOpen && world.phase === 'playing') {
     if (sellResource(world, pressed.upgrade)) playDiscovery();
   } else if (pressed.upgrade !== null && world.phase === 'playing') {
     if (buyUpgrade(world, pressed.upgrade)) playDiscovery();
+  }
+  // Card smith (at the station): B removes, N upgrades.
+  if (pressed.remove && world.phase === 'playing') {
+    if (removeCardAtStation(world)) playDraft();
+  }
+  if (pressed.upgradeCard && world.phase === 'playing') {
+    if (upgradeCardAtStation(world)) playDraft();
   }
   if (pressed.pause && (world.phase === 'playing' || world.phase === 'paused')) {
     world.phase = world.phase === 'playing' ? 'paused' : 'playing';
@@ -145,14 +204,25 @@ function frame(now) {
   lastHull = world.ship.hull;
   if (world.flare.state === 'warning' && lastFlare !== 'warning') playAlarm();
   lastFlare = world.flare.state;
-  if (world.phase === 'won' && lastPhase !== 'won') playWin();
-  if (world.phase === 'lost' && lastPhase !== 'lost') playAlarm();
-  lastPhase = world.phase;
-
-  // Docking hint.
-  if (world.phase === 'playing' && nearStation(world) && world.ship.fuel > 95 && world.ship.hull > 98) {
-    // Fully serviced: nothing to say.
+  if (world.encounter !== null && lastEncounter === null) {
+    setMusicTrack('combat');
+    playAlarm();
   }
+  if (world.encounter === null && lastEncounter !== null && world.phase === 'playing') {
+    setMusicTrack('flight');
+  }
+  lastEncounter = world.encounter;
+  if (world.phase === 'won' && lastPhase !== 'won') {
+    playWin();
+    setMusicTrack('title');
+    saveBest(runSummary(world));
+  }
+  if (world.phase === 'lost' && lastPhase !== 'lost') {
+    playLose();
+    setMusicTrack(null);
+    saveBest(runSummary(world));
+  }
+  lastPhase = world.phase;
 
   // Status line for the footer (and for headless checks).
   const status = document.getElementById('status');
@@ -161,6 +231,10 @@ function frame(now) {
     status.textContent = world.phase === 'playing'
       ? (near ? `Nearest: ${near.planet.name} — ${Math.round(near.edgeDistance)}px ${near.planet.surveyed ? '(surveyed)' : '(press E to scan)'}` : 'Deep space — pick a world on the map (M)')
       : '';
+  }
+  const muteLine = document.getElementById('mute-line');
+  if (muteLine) {
+    muteLine.textContent = isMuted() ? 'Sound: MUTED (U to unmute)' : `Sound: on · volume ${Math.round(getVolume() * 100)}% (U mute · V volume)`;
   }
 
   render(ctx, world, held);
@@ -172,7 +246,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-3.0.0',
+  version: 'lumen-drift-4.0.0',
 };
 
 requestAnimationFrame(frame);

@@ -11,6 +11,13 @@ export function createInput(canvas) {
     upgradePressed: null, // 0..6 while docked at the station (or selling in the market)
     marketPressed: false, // T toggles the station market & rooms panel
     pulsePressed: false, // F fires the one-per-run pulse
+    cardsPressed: false, // C toggles the card collection view
+    endTurnPressed: false, // X ends an encounter turn
+    removePressed: false, // B removes a card at the station card smith
+    upgradeCardPressed: false, // N upgrades a card at the station card smith
+    fleePressed: false, // 0 flees a card encounter
+    mutePressed: false, // U toggles music + sound
+    volumePressed: false, // V cycles the volume
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -35,6 +42,13 @@ export function createInput(canvas) {
     if (event.code === 'Enter') input.launchPressed = true;
     if (event.code === 'KeyT') input.marketPressed = true;
     if (event.code === 'KeyF') input.pulsePressed = true;
+    if (event.code === 'KeyC') input.cardsPressed = true;
+    if (event.code === 'KeyX') input.endTurnPressed = true;
+    if (event.code === 'KeyB') input.removePressed = true;
+    if (event.code === 'KeyN') input.upgradeCardPressed = true;
+    if (event.code === 'KeyU') input.mutePressed = true;
+    if (event.code === 'KeyV') input.volumePressed = true;
+    if (event.code === 'Digit0') input.fleePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
     if (event.code === 'Digit3') { input.choicePressed = 2; input.upgradePressed = 2; }
@@ -79,6 +93,13 @@ export function consumePresses(input) {
     upgrade: input.upgradePressed,
     market: input.marketPressed,
     pulse: input.pulsePressed,
+    cards: input.cardsPressed,
+    endTurn: input.endTurnPressed,
+    remove: input.removePressed,
+    upgradeCard: input.upgradeCardPressed,
+    flee: input.fleePressed,
+    mute: input.mutePressed,
+    volume: input.volumePressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -89,5 +110,12 @@ export function consumePresses(input) {
   input.upgradePressed = null;
   input.marketPressed = false;
   input.pulsePressed = false;
+  input.cardsPressed = false;
+  input.endTurnPressed = false;
+  input.removePressed = false;
+  input.upgradeCardPressed = false;
+  input.fleePressed = false;
+  input.mutePressed = false;
+  input.volumePressed = false;
   return pressed;
 }

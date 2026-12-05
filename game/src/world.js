@@ -9,8 +9,10 @@ import {
   ASTEROID_BELT_INNER, ASTEROID_BELT_OUTER, ASTEROID_COUNT,
   ASTEROID_BELT2_INNER, ASTEROID_BELT2_OUTER, ASTEROID2_COUNT,
   ASTEROID_HIT_COOLDOWN, ASTEROID_HIT_DAMAGE,
+  CARD_SMITH_REMOVE_COST, CARD_SMITH_UPGRADE_COST,
   COMET_ORBIT, COMET_SIZE, COMET_YIELD, CREW_MAX_LEVEL, CREW_XP_PER_LEVEL,
-  DISCOVERIES_MAX, DRAFT_CARDS, ECHO_SHARDS_NEEDED, JOBS,
+  DISCOVERIES_MAX, ENCOUNTERS, ENCOUNTER_ENERGY, ENCOUNTER_HAND_SIZE,
+  ECHO_SHARDS_NEEDED, JOBS,
   EVENTS, FLARE_ACTIVE_TIME, FLARE_CYCLE, FLARE_DAMAGE, FLARE_FIRST_AT,
   FLARE_SHIELD_RANGE, FLARE_WARN_TIME, MARKET_BASE, MINE_COUNT,
   MINE_DAMAGE, MINE_TRIGGER_RANGE, RESOURCES,
@@ -22,6 +24,10 @@ import {
   formatTime, formatYield, yieldTotal,
 } from './config.js';
 import { mulberry32, range } from './random.js';
+import {
+  CARDS, STARTING_DECK, UNLOCKS, cardById, collectionCounts,
+  synergyBonus, upgradedPower,
+} from './cards.js';
 
 export const PHASES = ['title', 'playing', 'map', 'paused', 'won', 'lost'];
 
@@ -103,10 +109,79 @@ export function scoreOf(world) {
   return world.surveyedCount * 100 + world.discoveries * 25
     + world.credits + world.echoShards * 500 + crewLevelTotal(world) * 100
     + (world.comet.surveyed ? 300 : 0)
+    + (world.cards?.played ?? 0) * 10 + (world.cards?.encountersWon ?? 0) * 200
+    + (world.cards?.deck.length ?? 0) * 5
     + (world.phase === 'won' ? 1000 : 0);
 }
 
-export function createWorld(seed = 1) {
+// --- roguelike deckbuilder helpers (pure, testable) ---
+export function unlocksFor(best) {
+  if (!best) return [];
+  const out = [];
+  if ((best.worlds ?? 0) >= 10) out.push('lantern-bee');
+  if ((best.echoes ?? 0) >= 5) out.push('echo-ear');
+  if ((best.score ?? 0) >= 8000) out.push('void-lance');
+  return out;
+}
+
+export function buildStartingDeck(best) {
+  const ids = [...STARTING_DECK, ...unlocksFor(best)];
+  return ids.map((cardId, i) => ({ uid: i, cardId, up: false }));
+}
+
+export function shuffleInto(deck, rng) {
+  const arr = [...deck];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function drawCards(world, n) {
+  const c = world.cards;
+  for (let i = 0; i < n; i++) {
+    if (c.deck.length === 0) {
+      if (c.discard.length === 0) return;
+      c.deck = shuffleInto(c.discard, world.cardRng);
+      c.discard = [];
+    }
+    if (c.hand.length >= 7) return;
+    c.hand.push(c.deck.pop());
+  }
+}
+
+// Hull damage goes through block first: shields absorb, then the hull bleeds.
+export function damageHull(world, amount) {
+  let left = amount;
+  if (world.block > 0) {
+    const absorbed = Math.min(world.block, left);
+    world.block -= absorbed;
+    left -= absorbed;
+  }
+  if (left > 0) {
+    world.ship.hull = Math.max(0, world.ship.hull - left);
+    spawnFlash(world, 'rgba(255,60,50,0.35)', 0.35);
+    world.shake = Math.max(world.shake, 0.35);
+  }
+  return left;
+}
+
+export function runSummary(world) {
+  return {
+    score: scoreOf(world),
+    worlds: world.surveyedCount,
+    echoes: world.echoShards,
+    discoveries: world.discoveries,
+    credits: world.credits,
+    cardsPlayed: world.cards?.played ?? 0,
+    encountersWon: world.cards?.encountersWon ?? 0,
+    deckSize: world.cards?.deck.length + world.cards?.hand.length + world.cards?.discard.length + world.cards?.exhaust.length || 0,
+    won: world.phase === 'won',
+  };
+}
+
+export function createWorld(seed = 1, best = null) {
   const rng = mulberry32(seed);
   const stationAngle = 5.6;
   const world = {
@@ -152,7 +227,20 @@ export function createWorld(seed = 1) {
     drones: 0,
     pulseLeft: 1,
     outpost: null, // set by planting a relay on a fully surveyed world (see below)
-    bestRun: null,
+    bestRun: best,
+    // Roguelike deck: 10 starter cards (+ unlocks from the best run so far),
+    // shuffled by a seeded rng so a run is reproducible from its seed.
+    cardRng: mulberry32((seed ^ 0x9e3779b9) >>> 0),
+    nextUid: 100,
+    block: 0,
+    cardsOpen: false,
+    cards: {
+      deck: [], hand: [], discard: [], exhaust: [],
+      energy: ENCOUNTER_ENERGY, energyMax: ENCOUNTER_ENERGY,
+      played: 0, encountersWon: 0, playedTypes: [],
+    },
+    encounter: null, // { def, hp, max, intent, turn } while a card fight is open
+    encountersDone: [],
     comet: { id: 'comet', name: 'Comet Moth', kind: 'Comet tail', size: COMET_SIZE, angle: 0.8, orbit: COMET_ORBIT, x: 0, y: 0, surveyed: false, yield: { ...COMET_YIELD }, flavor: 'Comet tail', lore: '"Moth carries the mail we never sent." — First Crew, log 70' },
     surveyedCount: 0,
     log: [],
@@ -161,6 +249,9 @@ export function createWorld(seed = 1) {
     hitCooldown: 0,
     toast: null, // { text, until }
     fx: [], // particles {x,y,vx,vy,life,maxLife,color,size}
+    fxText: [], // floating texts {x,y,text,color,life,maxLife}
+    rings: [], // expanding rings {x,y,r,maxR,life,maxLife,color}
+    flash: null, // { color, until } full-screen flash
     shake: 0,
     stats: { scans: 0, hits: 0, events: 0 },
     mouseTarget: null, // {x, y} world point the player clicked
@@ -169,6 +260,9 @@ export function createWorld(seed = 1) {
     eventsDone: [],
     mines: [],
   };
+
+  // Starting deck, shuffled by the seeded card rng.
+  world.cards.deck = shuffleInto(buildStartingDeck(best), world.cardRng);
 
   // Starfield: three depths, fixed by the seed, spread wider than the system.
   for (let layer = 0; layer < 3; layer++) {
@@ -275,7 +369,7 @@ export function objectiveLine(world) {
 }
 
 export function startScan(world) {
-  if (world.phase !== 'playing' || world.scan !== null || world.event !== null) return false;
+  if (world.phase !== 'playing' || world.scan !== null || world.event !== null || world.encounter !== null || world.cardsOpen) return false;
   // Comet Moth is a moving target: if it is in range and unsurveyed, scan it.
   if (!world.comet.surveyed) {
     const cd = distance(world.ship.x, world.ship.y, world.comet.x, world.comet.y) - world.comet.size;
@@ -286,6 +380,7 @@ export function startScan(world) {
       }
       world.ship.fuel -= SCAN_FUEL_COST;
       world.scan = { planet: world.comet, progress: 0 };
+      spawnRing(world, world.comet.x, world.comet.y, '#8fe8dd', 140);
       return true;
     }
   }
@@ -301,6 +396,7 @@ export function startScan(world) {
   }
   world.ship.fuel -= SCAN_FUEL_COST;
   world.scan = { planet: near.planet, progress: 0 };
+  spawnRing(world, near.planet.x, near.planet.y, '#8fe8dd', 140);
   return true;
 }
 
@@ -332,6 +428,8 @@ export function chooseEvent(world, choiceIndex) {
   if (eff === 'plant') { world.resources.bio += 20; world.discoveries += 2; }
   if (eff === 'sell') { world.credits += 80; world.ship.hull = Math.max(1, world.ship.hull - 4); }
   world.stats.events += 1;
+  spawnRing(world, world.ship.x, world.ship.y, '#f0d47a', 130);
+  spawnFloatText(world, world.ship.x, world.ship.y - 40, choice.label, '#f0d47a');
   addLog(world, `${world.event.def.title}: chose "${choice.label}" — ${choice.desc}`);
   showToast(world, `${choice.label} — ${choice.desc}`, 3.5);
   world.event = null;
@@ -358,6 +456,9 @@ export function buyUpgrade(world, index) {
   }
   world.credits -= cost;
   world.upgrades[def.key] = level + 1;
+  burst(world, world.station.x, world.station.y, '#8fe8dd', 24);
+  spawnRing(world, world.station.x, world.station.y, '#8fe8dd', 150);
+  spawnFloatText(world, world.station.x, world.station.y - 60, `${def.label} Mk${level + 1}`, '#8fe8dd');
   if (def.key === 'medbay') { for (const k of ['ilya', 'bex', 'mara']) world.crew[k].xp += 1; }
   if (def.key === 'tank') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 25);
   if (def.key === 'hull') world.ship.hull = Math.min(hullMax(world), world.ship.hull + 25);
@@ -392,6 +493,8 @@ export function sellResourceByKey(world, key) {
   const earned = amount * price;
   world.resources[key] = 0;
   world.credits += earned;
+  burst(world, world.station.x, world.station.y, '#f0d47a', 18);
+  spawnFloatText(world, world.station.x, world.station.y - 60, `+${earned} cr`, '#f0d47a');
   addLog(world, `Sold ${amount} ${key.toUpperCase()} at ${price} cr — +${earned} cr`);
   showToast(world, `Sold ${amount} ${key.toUpperCase()} — +${earned} cr`, 3);
   return true;
@@ -435,6 +538,8 @@ function finishScan(world) {
     world.crew[spec].xp += gain;
     if (crewLevel(world, spec) > before) {
       addLog(world, `${spec.toUpperCase()} reached level ${crewLevel(world, spec)} — ${spec === 'ilya' ? 'scans faster' : spec === 'bex' ? 'hull mends itself' : 'bio yields grow'}`);
+      burst(world, world.ship.x, world.ship.y, '#f0d47a', 24);
+      spawnFloatText(world, world.ship.x, world.ship.y - 40, `${spec.toUpperCase()} LEVEL ${crewLevel(world, spec)} ★`, '#f0d47a');
     }
   }
   // Clue web: an Echo world yields its clue — a line of the First Crew.
@@ -446,18 +551,26 @@ function finishScan(world) {
     addLog(world, `CLUE — ${planet.lore}`);
     showToast(world, `♪ ECHO ${world.echoShards}/9 — ${planet.name}`, 4);
     burst(world, planet.x, planet.y, '#f0d47a', 40);
+    spawnFlash(world, 'rgba(240,212,122,0.30)', 0.5);
+    spawnFloatText(world, planet.x, planet.y - planet.size - 50, '♪ ECHO FOUND', '#f0d47a');
   } else {
     addLog(world, `Found ${planet.flavor} on ${planet.name} — ${gains} · +${earned} cr`);
     addLog(world, planet.lore);
     showToast(world, `${planet.name} surveyed — ${gains}`, 3.5);
   }
   burst(world, planet.x, planet.y, planet.accent, 26);
+  spawnRing(world, planet.x, planet.y, planet.accent, 160);
+  spawnFloatText(world, planet.x, planet.y - planet.size - 30, gains, '#8fe8dd');
   if (world.surveyedCount >= world.planets.length) {
     addLog(world, 'All twenty worlds surveyed — bring the Chart home');
   }
   checkJobs(world);
+  // A survey recharges the deck: energy back to full, one fresh card.
+  world.cards.energy = world.cards.energyMax;
+  drawCards(world, 1);
   maybeTriggerEvent(world);
-  maybeTriggerDraft(world);
+  maybeTriggerEncounter(world);
+  if (world.encounter === null) maybeTriggerDraft(world);
 }
 
 export function checkJobs(world) {
@@ -475,6 +588,8 @@ export function checkJobs(world) {
     if (done) {
       job.done = true;
       world.credits += job.reward;
+      burst(world, world.ship.x, world.ship.y, '#f0d47a', 30);
+      spawnFloatText(world, world.ship.x, world.ship.y - 40, `JOB DONE +${job.reward} cr`, '#f0d47a');
       addLog(world, `JOB DONE — ${job.title} · +${job.reward} cr`);
       showToast(world, `JOB DONE — ${job.title} · +${job.reward} cr`, 4);
     }
@@ -482,32 +597,299 @@ export function checkJobs(world) {
 }
 
 function maybeTriggerDraft(world) {
-  if (world.draft !== null || world.event !== null) return;
+  if (world.draft !== null || world.event !== null || world.encounter !== null) return;
   if (world.surveyedCount === 0 || world.surveyedCount % 2 !== 0) return;
   if (world.draftsDone >= Math.floor(world.surveyedCount / 2)) return;
-  // Deterministic 3-card draft from the 9-card pool, by draft number.
-  const start = (world.draftsDone * 3) % DRAFT_CARDS.length;
-  const cards = [0, 1, 2].map((i) => DRAFT_CARDS[(start + i) % DRAFT_CARDS.length]);
+  // Draft 1 of 3 NEW cards into the deck: rarity-weighted, seeded rng,
+  // never offering a card already at 3 copies.
+  const pool = CARDS.filter((c) => collectionCounts([...world.cards.deck, ...world.cards.hand, ...world.cards.discard, ...world.cards.exhaust])[c.id] < 3);
+  const cards = [];
+  const seen = new Set();
+  let guard = 0;
+  while (cards.length < 3 && guard++ < 60) {
+    const r = world.cardRng();
+    const rarity = r < 0.6 ? 'common' : r < 0.9 ? 'uncommon' : 'rare';
+    const ofRarity = pool.filter((c) => c.rarity === rarity);
+    const pickFrom = ofRarity.length > 0 ? ofRarity : pool;
+    const card = pickFrom[Math.floor(world.cardRng() * pickFrom.length)];
+    if (card && !seen.has(card.id)) { seen.add(card.id); cards.push(card); }
+  }
+  if (cards.length === 0) return;
   world.draft = { cards, forSurveys: world.surveyedCount };
-  addLog(world, `LEVEL UP — choose 1 of 3 upgrades (after ${world.surveyedCount} surveys)`);
+  addLog(world, `CARD DRAFT — choose 1 of 3 cards for your deck (after ${world.surveyedCount} surveys)`);
 }
 
 export function chooseDraft(world, choiceIndex) {
   if (world.draft === null) return false;
   const card = world.draft.cards[choiceIndex];
   if (!card) return false;
-  const mod = card.mod;
-  if (mod === 'bees') {
-    world.drones = Math.min(3, world.drones + 1);
-  } else {
-    world.mods[mod] = Math.min(3, (world.mods[mod] || 0) + 1);
-  }
-  if (mod === 'hull') world.ship.hull = Math.min(hullMax(world), world.ship.hull + 15);
-  if (mod === 'fuel') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 15);
+  world.cards.deck.push({ uid: world.nextUid++, cardId: card.id, up: false });
+  world.cards.deck = shuffleInto(world.cards.deck, world.cardRng);
   world.draftsDone += 1;
-  addLog(world, `Draft picked: ${card.name} — ${card.desc}`);
-  showToast(world, `${card.name} — ${card.desc}`, 3.5);
+  spawnRing(world, world.ship.x, world.ship.y, '#f0d47a', 150);
+  spawnFloatText(world, world.ship.x, world.ship.y - 40, `${card.name} → DECK`, '#f0d47a');
+  addLog(world, `Draft picked: ${card.name} — ${card.desc} (deck now ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards)`);
+  showToast(world, `${card.name} added to your deck`, 3.5);
   world.draft = null;
+  return true;
+}
+
+// --- card encounters: turn-based fights, driven by the hand ---
+export function startEncounter(world, def) {
+  if (world.encounter !== null) return false;
+  world.encounter = { def, hp: def.hp, max: def.hp, intent: 'attack', turn: 1 };
+  world.cards.playedTypes = [];
+  world.block = 0;
+  world.cards.energy = world.cards.energyMax;
+  // Fresh hand for the fight.
+  world.cards.discard.push(...world.cards.hand);
+  world.cards.hand = [];
+  drawCards(world, ENCOUNTER_HAND_SIZE);
+  addLog(world, `⚔ ${def.title} — ${def.name} (HP ${def.hp}) blocks your path!`);
+  showToast(world, `⚔ ${def.title} — ${def.name}`, 4);
+  spawnFlash(world, 'rgba(255,80,50,0.30)', 0.4);
+  spawnRing(world, world.ship.x, world.ship.y, '#ff6b5e', 160);
+  return true;
+}
+
+export function maybeTriggerEncounter(world) {
+  if (world.encounter !== null || world.event !== null) return;
+  const def = ENCOUNTERS.find(
+    (e) => e.atSurveys === world.surveyedCount && !world.encountersDone.includes(e.id),
+  );
+  if (!def) return;
+  world.encountersDone.push(def.id);
+  startEncounter(world, def);
+}
+
+export function playCard(world, handIndex) {
+  if (world.phase !== 'playing') return false;
+  if (world.event !== null || world.draft !== null || world.cardsOpen) return false;
+  const entry = world.cards.hand[handIndex];
+  if (!entry) return false;
+  const card = cardById(entry.cardId);
+  if (!card) return false;
+  if (world.cards.energy < card.cost) {
+    showToast(world, `Need ${card.cost} energy for ${card.name} — you have ${world.cards.energy}`, 2.5);
+    return false;
+  }
+  const power = upgradedPower(card, entry.up);
+  const bonus = synergyBonus(world.cards.playedTypes, card.effect);
+  world.cards.energy -= card.cost;
+  world.cards.hand.splice(handIndex, 1);
+  world.cards.discard.push(entry);
+  world.cards.played += 1;
+  world.cards.playedTypes.push(card.type);
+  const eff = card.effect;
+  if (eff === 'thrust' || eff === 'scoop') {
+    world.ship.vx += Math.cos(world.ship.angle) * power;
+    world.ship.vy += Math.sin(world.ship.angle) * power;
+    if (eff === 'scoop') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + power / 10 + (entry.up ? 3 : 0));
+    else world.ship.fuel = Math.max(0, world.ship.fuel - 2);
+  } else if (eff === 'scan' || eff === 'chart') {
+    if (world.scan) world.scan.progress = Math.min(1, world.scan.progress + power / 100);
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + (eff === 'chart' ? 4 : 0) + (card.id === 'signal-boost' || card.id === 'deep-scan' ? 1 : 0));
+    if (eff === 'chart') { for (const c of world.clues) c.solved = c.solved; }
+  } else if (eff === 'clue') {
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + power);
+    const next = world.clues.find((c) => !c.solved);
+    if (next) addLog(world, `CLUE — ${next.world}: ${next.text}`);
+  } else if (eff === 'strike') {
+    const dmg = power + bonus;
+    if (world.encounter) {
+      world.encounter.hp -= dmg;
+      addLog(world, `${card.name} hits ${world.encounter.def.name} for ${dmg}${bonus ? ` (scan synergy +${bonus})` : ''}`);
+      if (world.encounter.hp <= 0) winEncounter(world);
+    } else {
+      // In flight: clear the nearest asteroid or mine in range.
+      let cleared = 0;
+      for (const a of world.asteroids) {
+        if (distance(world.ship.x, world.ship.y, a.x, a.y) < 300) { a.x = 99999; a.y = 99999; cleared += 1; break; }
+      }
+      if (cleared === 0) {
+        for (const m of world.mines) {
+          if (m.armed && distance(world.ship.x, world.ship.y, m.x, m.y) < 300) { m.armed = false; cleared += 1; break; }
+        }
+      }
+      world.credits += cleared * 5;
+      addLog(world, `${card.name} — cleared ${cleared} hazard${cleared === 1 ? '' : 's'}${bonus ? ` (scan synergy +${bonus})` : ''}`);
+    }
+  } else if (eff === 'shield') {
+    world.block += power;
+  } else if (eff === 'repair' || eff === 'phoenix' || eff === 'medic') {
+    const heal = power + bonus;
+    world.ship.hull = Math.min(hullMax(world), world.ship.hull + heal);
+    if (eff === 'phoenix') world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 10);
+    if (eff === 'medic') { for (const k of ['ilya', 'bex', 'mara']) world.crew[k].xp += 1; }
+    if (bonus) addLog(world, `Shield synergy: repair +${bonus}`);
+  } else if (eff === 'trade' || eff === 'tip') {
+    world.credits += power;
+    if (eff === 'tip') world.mods.luck = Math.min(3, (world.mods.luck || 0) + 1);
+  } else if (eff === 'bio') {
+    world.resources.bio += power;
+    world.ship.hull = Math.min(hullMax(world), world.ship.hull + (card.id === 'spore-bloom' ? 2 : 0));
+    if (card.id === 'seed-pod') world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 1);
+  } else if (eff === 'salvage') {
+    world.resources.metal += power;
+    world.credits += 5;
+  } else if (eff === 'boost') {
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 1);
+    if (world.scan) world.scan.progress = Math.min(1, world.scan.progress + power / 100);
+  } else if (eff === 'drone') {
+    world.drones = Math.min(3, world.drones + power);
+  } else if (eff === 'comet') {
+    world.resources.ice += power;
+    world.resources.data += 4;
+  } else if (eff === 'sweep') {
+    let cleared = 0;
+    for (const m of world.mines) {
+      if (m.armed && distance(world.ship.x, world.ship.y, m.x, m.y) < 300) { m.armed = false; cleared += 1; }
+    }
+    world.credits += cleared * power;
+  } else if (eff === 'forge') {
+    const up = world.cards.hand.find((e) => !e.up);
+    if (up) { up.up = true; addLog(world, `STARFORGE upgraded ${cardById(up.cardId).name} to +`); }
+  }
+  spawnRing(world, world.ship.x, world.ship.y, card.rarity === 'rare' ? '#f0d47a' : '#8fe8dd', 110);
+  spawnFloatText(world, world.ship.x, world.ship.y - 40, card.name, card.rarity === 'rare' ? '#f0d47a' : '#8fe8dd');
+  if (eff === 'shield') spawnRing(world, world.ship.x, world.ship.y, '#7fd4ff', 90);
+  if (eff === 'strike' && world.encounter) {
+    spawnFlash(world, 'rgba(255,120,60,0.25)', 0.25);
+    world.shake = Math.max(world.shake, 0.3);
+    spawnFloatText(world, world.ship.x + 120, world.ship.y - 60, `-${power + bonus}`, '#ff9a70');
+  }
+  if (world.encounter === null || world.encounter.hp > 0) {
+    showToast(world, `${card.name} — ${card.desc}`, 2.5);
+  }
+  return true;
+}
+
+function winEncounter(world) {
+  const enc = world.encounter;
+  if (!enc) return;
+  world.cards.encountersWon += 1;
+  world.credits += enc.def.reward;
+  addLog(world, `⚔ ${enc.def.name} defeated — +${enc.def.reward} cr · draft a new card!`);
+  showToast(world, `${enc.def.name} defeated — +${enc.def.reward} cr`, 4);
+  burst(world, world.ship.x, world.ship.y, '#f0d47a', 40);
+  world.encounter = null;
+  world.block = 0;
+  world.cards.energy = world.cards.energyMax;
+  // Victory draft: 1 of 3 cards, straight into the deck.
+  const pool = CARDS.filter((c) => c.rarity !== 'rare' || world.cardRng() < 0.5);
+  const cards = [];
+  const seen = new Set();
+  let guard = 0;
+  while (cards.length < 3 && guard++ < 60) {
+    const card = pool[Math.floor(world.cardRng() * pool.length)];
+    if (card && !seen.has(card.id)) { seen.add(card.id); cards.push(card); }
+  }
+  if (cards.length > 0) {
+    world.draft = { cards, forSurveys: world.surveyedCount, fromEncounter: true };
+  }
+  maybeTriggerDraft(world);
+}
+
+export function endEncounterTurn(world) {
+  if (world.encounter === null) return false;
+  const enc = world.encounter;
+  // Enemy acts: attack, then brace (its intent alternates).
+  if (enc.intent === 'attack') {
+    const taken = damageHull(world, enc.def.atk);
+    addLog(world, `${enc.def.name} attacks — hull -${taken}${world.block > 0 ? ' (blocked)' : ''}`);
+    enc.intent = 'brace';
+  } else {
+    enc.hp = Math.min(enc.max, enc.hp + 6);
+    addLog(world, `${enc.def.name} braces — +6 HP`);
+    enc.intent = 'attack';
+  }
+  enc.turn += 1;
+  world.block = 0;
+  world.cards.energy = world.cards.energyMax;
+  world.cards.playedTypes = [];
+  world.cards.discard.push(...world.cards.hand);
+  world.cards.hand = [];
+  drawCards(world, ENCOUNTER_HAND_SIZE);
+  if (world.ship.hull <= 0) {
+    world.ship.hull = 0;
+    world.phase = 'lost';
+    world.loseReason = `${enc.def.name} broke the SS Lumen apart.`;
+    world.runSummary = runSummary(world);
+    world.encounter = null;
+  }
+  return true;
+}
+
+export function fleeEncounter(world) {
+  if (world.encounter === null) return false;
+  const name = world.encounter.def.name;
+  world.ship.hull = Math.max(1, world.ship.hull - 6);
+  world.ship.fuel = Math.max(0, world.ship.fuel - 10);
+  addLog(world, `Fled from ${name} — hull -6 · fuel -10`);
+  showToast(world, `Fled from ${name}`, 3);
+  world.encounter = null;
+  world.block = 0;
+  world.cards.energy = world.cards.energyMax;
+  return true;
+}
+
+// --- card smith: trim and upgrade the deck at the station ---
+export function removeCardAtStation(world) {
+  if (world.phase !== 'playing' || !nearStation(world)) {
+    showToast(world, 'Dock at the home station to use the card smith');
+    return false;
+  }
+  const sig = new Set(['patchwork', 'chart-sense', 'spore-bloom']);
+  const idx = [...world.cards.deck, ...world.cards.hand, ...world.cards.discard]
+    .findIndex((e) => e && !sig.has(e.cardId) && cardById(e.cardId)?.rarity === 'common');
+  const all = [...world.cards.deck, ...world.cards.hand, ...world.cards.discard];
+  if (idx < 0 || all[idx] === undefined) {
+    showToast(world, 'No removable common card in the deck');
+    return false;
+  }
+  if (world.credits < CARD_SMITH_REMOVE_COST) {
+    showToast(world, `Need ${CARD_SMITH_REMOVE_COST} cr to remove a card — you have ${world.credits}`);
+    return false;
+  }
+  const entry = all[idx];
+  const removeFrom = (arr) => {
+    const i = arr.findIndex((e) => e.uid === entry.uid);
+    if (i >= 0) arr.splice(i, 1);
+  };
+  removeFrom(world.cards.deck);
+  removeFrom(world.cards.hand);
+  removeFrom(world.cards.discard);
+  world.credits -= CARD_SMITH_REMOVE_COST;
+  addLog(world, `Card smith removed ${cardById(entry.cardId).name} — -${CARD_SMITH_REMOVE_COST} cr`);
+  showToast(world, `Removed ${cardById(entry.cardId).name} from your deck`, 3);
+  return true;
+}
+
+export function upgradeCardAtStation(world) {
+  if (world.phase !== 'playing' || !nearStation(world)) {
+    showToast(world, 'Dock at the home station to use the card smith');
+    return false;
+  }
+  const all = [...world.cards.deck, ...world.cards.hand, ...world.cards.discard];
+  const entry = all.find((e) => e && !e.up);
+  if (!entry) {
+    showToast(world, 'Every card in the deck is already upgraded');
+    return false;
+  }
+  if (world.credits < CARD_SMITH_UPGRADE_COST) {
+    showToast(world, `Need ${CARD_SMITH_UPGRADE_COST} cr to upgrade a card — you have ${world.credits}`);
+    return false;
+  }
+  entry.up = true;
+  world.credits -= CARD_SMITH_UPGRADE_COST;
+  addLog(world, `Card smith upgraded ${cardById(entry.cardId).name} to + — -${CARD_SMITH_UPGRADE_COST} cr`);
+  showToast(world, `Upgraded ${cardById(entry.cardId).name} to +`, 3);
+  return true;
+}
+
+export function toggleCardsView(world) {
+  if (world.phase !== 'playing' && world.phase !== 'map') return false;
+  world.cardsOpen = !world.cardsOpen;
   return true;
 }
 
@@ -527,6 +909,7 @@ export function firePulse(world) {
   }
   world.credits += cleared * 5;
   burst(world, world.ship.x, world.ship.y, '#8fe8dd', 30);
+  spawnRing(world, world.ship.x, world.ship.y, '#8fe8dd', 260);
   addLog(world, `PULSE fired — cleared ${cleared} hazards · +${cleared * 5} cr`);
   showToast(world, `PULSE — ${cleared} hazards cleared`, 3);
   return true;
@@ -543,6 +926,34 @@ export function burst(world, x, y, color, count) {
       color, size: 1.5 + Math.random() * 2.5,
     });
   }
+  if (world.fx.length > 400) world.fx.splice(0, world.fx.length - 400);
+}
+
+// --- visual effects layer: one small, code-drawn effect per trigger.
+// Every effect below is spawned by the code that causes it — no orphan
+// effects, no effect without a cause. Particles are capped (see burst).
+export function spawnFloatText(world, x, y, text, color = '#e8eeff') {
+  world.fxText.push({ x, y, text, color, life: 0, maxLife: 1.6 });
+  if (world.fxText.length > 24) world.fxText.shift();
+}
+export function spawnRing(world, x, y, color = '#8fe8dd', maxR = 120) {
+  world.rings.push({ x, y, r: 8, maxR, life: 0, maxLife: 0.7, color });
+  if (world.rings.length > 12) world.rings.shift();
+}
+export function spawnFlash(world, color, seconds = 0.4) {
+  world.flash = { color, until: world.time + seconds };
+}
+export function stepFx(world, dt) {
+  for (const r of world.rings) {
+    r.life += dt;
+    r.r = 8 + (r.maxR - 8) * Math.min(1, r.life / r.maxLife);
+  }
+  world.rings = world.rings.filter((r) => r.life < r.maxLife);
+  for (const t of world.fxText) {
+    t.life += dt;
+    t.y -= 22 * dt;
+  }
+  world.fxText = world.fxText.filter((t) => t.life < t.maxLife);
 }
 
 function stepFlare(world, dt) {
@@ -551,6 +962,7 @@ function stepFlare(world, dt) {
     if (world.time >= flare.nextAt) {
       flare.state = 'warning';
       flare.t = 0;
+      spawnFlash(world, 'rgba(255,170,40,0.30)', 0.5);
       addLog(world, 'Solar flare warning — get inside 300 of the sun or ride it out');
       showToast(world, 'SOLAR FLARE INCOMING', 4);
     }
@@ -564,7 +976,7 @@ function stepFlare(world, dt) {
   } else if (flare.state === 'active') {
     const sunD = distance(world.ship.x, world.ship.y, 0, 0);
     if (sunD > FLARE_SHIELD_RANGE) {
-      world.ship.hull -= FLARE_DAMAGE * (world.mods.shield ? 0.5 : 1) * dt;
+      damageHull(world, FLARE_DAMAGE * (world.mods.shield ? 0.5 : 1) * dt);
     }
     if (flare.t >= FLARE_ACTIVE_TIME) {
       flare.state = 'quiet';
@@ -587,7 +999,7 @@ function stepAsteroids(world, dt) {
   for (const a of world.asteroids) {
     const d = distance(ship.x, ship.y, a.x, a.y);
     if (d < a.r + SHIP_RADIUS && world.hitCooldown <= 0) {
-      world.ship.hull -= ASTEROID_HIT_DAMAGE;
+      damageHull(world, ASTEROID_HIT_DAMAGE);
       world.stats.hits += 1;
       world.hitCooldown = ASTEROID_HIT_COOLDOWN;
       world.shake = 0.45;
@@ -611,7 +1023,7 @@ function stepMines(world, dt) {
     const d = distance(world.ship.x, world.ship.y, m.x, m.y);
     if (d < MINE_TRIGGER_RANGE) {
       m.armed = false;
-      world.ship.hull -= MINE_DAMAGE;
+      damageHull(world, MINE_DAMAGE);
       world.stats.hits += 1;
       world.hitCooldown = ASTEROID_HIT_COOLDOWN;
       world.shake = 0.45;
@@ -679,7 +1091,9 @@ function stepShip(world, input, dt) {
 export function stepWorld(world, input, dt) {
   if (world.phase !== 'playing') return;
   if (world.event !== null) return; // event choice panel: the world waits
-  if (world.draft !== null) return; // level-up draft: the world waits
+  if (world.draft !== null) return; // card draft: the world waits
+  if (world.encounter !== null) return; // card combat: the world waits
+  if (world.cardsOpen) return; // card collection view: the world waits
   dt = Math.min(dt, 0.05);
   world.time += dt;
 
@@ -724,6 +1138,9 @@ export function stepWorld(world, input, dt) {
     }
     if (world.surveyedCount >= world.planets.length && world.echoShards >= ECHO_SHARDS_NEEDED) {
       world.phase = 'won';
+      world.runSummary = runSummary(world);
+      spawnFlash(world, 'rgba(240,212,122,0.35)', 0.8);
+      for (let i = 0; i < 5; i++) burst(world, world.ship.x + (i - 2) * 60, world.ship.y - i * 20, ['#f0d47a', '#8fe8dd', '#ff9a70', '#b5e89a', '#7fd4ff'][i], 24);
       addLog(world, `Docked — the First Chart replayed in ${formatTime(world.time)} · score ${scoreOf(world)}`);
       return;
     }
@@ -735,25 +1152,32 @@ export function stepWorld(world, input, dt) {
     p.y += p.vy * dt;
   }
   world.fx = world.fx.filter((p) => p.life < p.maxLife);
+  stepFx(world, dt);
   if (world.shake > 0) world.shake = Math.max(0, world.shake - dt);
 
   if (world.time >= MISSION_DEADLINE) {
     world.phase = 'lost';
+    spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);
     world.loseReason = 'Sol 48 came and went — the Chart went dark.';
+    world.runSummary = runSummary(world);
     addLog(world, 'Deadline passed — mission lost');
     return;
   }
   if (world.ship.hull <= 0) {
     world.ship.hull = 0;
     world.phase = 'lost';
+    spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);
     world.loseReason = 'Hull breached — the SS Lumen broke apart.';
+    world.runSummary = runSummary(world);
     addLog(world, 'Hull breached — mission lost');
     return;
   }
   if (world.ship.fuel <= 0 && !nearStation(world)) {
     world.ship.fuel = 0;
     world.phase = 'lost';
+    spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);
     world.loseReason = 'Out of fuel, adrift between the worlds.';
+    world.runSummary = runSummary(world);
     addLog(world, 'Fuel exhausted — adrift, mission lost');
   }
 }
@@ -761,7 +1185,13 @@ export function stepWorld(world, input, dt) {
 export function launchWorld(world) {
   if (world.phase !== 'title') return;
   world.phase = 'playing';
+  drawCards(world, ENCOUNTER_HAND_SIZE);
+  world.cards.energy = world.cards.energyMax;
   addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
   addLog(world, 'First stop: Keth-2, the rust dunes · Echo worlds: Vela-3, Iro-4, Tal-6, Ossa-7, Pyra-8, Halcyon-12, Fable-17, Kite-19, Hush-21');
   addLog(world, 'Jobs on the board: ferry the chart-scribe · salvage 40 metal · chart the outer ring');
+  addLog(world, `Deck: ${world.cards.deck.length + world.cards.hand.length} cards — Ilya, Bex and Mara each dealt a signature card`);
+  if (world.bestRun) {
+    addLog(world, `Best run so far: score ${world.bestRun.score} · ${world.bestRun.worlds}/20 worlds · ${world.bestRun.echoes}/9 Echoes`);
+  }
 }

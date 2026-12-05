@@ -2,10 +2,10 @@
 // a real world through the game's own state (planets, log, resources, credits,
 // Echoes, clues, jobs, crew, drones, events, drafts) and the normal render
 // path draws it, frozen in time so the pixels are reproducible.
-// ?shot=cover | map | survey | win — with &seed=1.
+// ?shot=cover | map | cards | win — with &seed=1.
 
-import { DRAFT_CARDS, EVENTS, yieldTotal } from './config.js';
-import { addLog, distance, planetPosition } from './world.js';
+import { DRAFT_CARDS, ENCOUNTERS, EVENTS, yieldTotal } from './config.js';
+import { addLog, buildStartingDeck, distance, drawCards, launchWorld, planetPosition, startEncounter } from './world.js';
 
 function findPlanet(world, id) {
   return world.planets.find((p) => p.id === id);
@@ -48,7 +48,7 @@ function placeShipNear(world, planet, offsetX, offsetY) {
   world.ship.angle = Math.atan2(pos.y - world.ship.y, pos.x - world.ship.x);
 }
 
-export const SHOT_NAMES = ['cover', 'map', 'survey', 'win'];
+export const SHOT_NAMES = ['cover', 'map', 'cards', 'win'];
 
 export function stageShot(world, name) {
   // All shots run in the playing phase (except win) with the clock frozen by
@@ -76,6 +76,7 @@ export function stageShot(world, name) {
     world.drones = 1;
     world.mods.scan = 1;
     world.draftsDone = 1;
+    drawCards(world, 5);
     addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     const hush = findPlanet(world, 'hush');
@@ -99,6 +100,7 @@ export function stageShot(world, name) {
     world.draftsDone = 2;
     world.mods.scan = 1;
     world.mods.ear = 1;
+    drawCards(world, 5);
     addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     const fable = findPlanet(world, 'fable');
@@ -107,9 +109,9 @@ export function stageShot(world, name) {
     return true;
   }
 
-  if (name === 'survey') {
-    // Mid-scan on Fable-17: story stones, an Echo, progress arc — with a
-    // level-up draft waiting behind the scan (3 cards, 2 surveys done).
+  if (name === 'cards') {
+    // Card combat: Rust Corsair encounter, 5-card hand, 3 energy, block and
+    // enemy HP on screen — the roguelike deckbuilder at a glance.
     surveyPlanet(world, 'keth', 96);
     surveyPlanet(world, 'vela', 150);
     surveyPlanet(world, 'iro', 214);
@@ -119,12 +121,20 @@ export function stageShot(world, name) {
     surveyPlanet(world, 'pyra', 410);
     surveyPlanet(world, 'halcyon', 460);
     world.drones = 1;
+    world.draftsDone = 2;
     addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     const fable = findPlanet(world, 'fable');
     placeShipNear(world, fable, -(fable.size + 70), 40);
-    world.scan = { planet: fable, progress: 0.62 };
     world.ship.fuel = 74;
+    world.phase = 'title';
+    launchWorld(world);
+    startEncounter(world, ENCOUNTERS[0]);
+    // The encounter redraw empties the deck; top it back up so the HUD
+    // reads a believable mid-fight deck instead of DECK 0.
+    for (const e of buildStartingDeck(null).slice(0, 5)) {
+      world.cards.deck.push({ uid: world.nextUid++, cardId: e.cardId, up: false });
+    }
     return true;
   }
 
