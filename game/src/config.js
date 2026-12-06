@@ -20,6 +20,29 @@ export const MISSION_DEADLINE = MISSION_DEADLINE_SOLS * SOL_SECONDS; // 2160 s
 export const ECHO_SHARDS_NEEDED = 9;
 export const DISCOVERIES_MAX = 40; // 20 worlds x 2 discoveries each
 
+// --- v5 breadth systems (all shallow, all real, all visible) ---
+// CHART RELAY: plant one lit relay on a fully surveyed world (G, 50 cr);
+// it trickles +15 cr every Sol and shows as a lit dot on the map.
+// SCAN FRAGMENTS: every survey banks 1 fragment; 3 fragments fit together
+// and open a free card draft. NAMED BEACONS: drop up to 3 named beacons (J)
+// at the ship's position; they show on the map and in flight. POWER ROUTING:
+// one key (Y) cycles the ship's power between ENGINE / SHIELD / SCANNER,
+// each with a real effect. NEAR MISS: an asteroid grazing the hull pays
+// +25 cr. SURVEY STREAK: consecutive surveys without docking pay +5 cr each
+// on top. MOTH RUN: the Comet Moth is a timed chase — catch it inside the
+// window for +150 cr.
+export const RELAY_COST = 50;
+export const RELAY_TRICKLE = 15; // cr per Sol
+export const FRAGMENTS_PER_DRAFT = 3;
+export const BEACON_MAX = 3;
+export const BEACON_NAMES = ['WAYPOINT', 'ECHO MARK', 'SAFE HARBOUR'];
+export const POWER_ROUTES = ['ENGINE', 'SHIELD', 'SCANNER'];
+export const NEAR_MISS_REWARD = 25;
+export const NEAR_MISS_RANGE = 50; // px past the hull edge that still counts
+export const STREAK_BONUS = 5; // cr per streak level on each survey
+export const MOTH_RUN_WINDOW = 90; // seconds of mission time to catch the comet
+export const MOTH_RUN_REWARD = 150; // cr for catching it in the window
+
 // --- ship ---
 export const SHIP_THRUST = 260; // px/s^2
 export const SHIP_TURN = 3.6; // rad/s

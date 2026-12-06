@@ -32,6 +32,9 @@ No build step, no network: everything the game loads is a file under `game/`.
 | E | Scan a world up close (hold position while it runs) |
 | Click | Mark a target — the ship steers itself there |
 | F | Fire the pulse (once per run — clears nearby hazards) |
+| G | Plant the Chart Relay on a fully surveyed world (50 credits) |
+| J | Drop a named beacon at the ship (up to 3: WAYPOINT / ECHO MARK / SAFE HARBOUR) |
+| Y | Route power: ENGINE (+12% thrust) / SHIELD (damage halved) / SCANNER (15% faster scans) |
 | T | Station market & rooms while docked |
 | 1-7 | Sell a resource in the market, or buy a station upgrade |
 | 1-3 | Choose in an event, or pick a card in a draft |
@@ -97,6 +100,29 @@ No build step, no network: everything the game loads is a file under `game/`.
 - **Events:** at 3, 6, 9, 12 and 15 surveys — the Silent Choir, a stowaway
   with a hand-drawn chart, a ghost signal in your own call-sign, Comet Moth
   and a warm seed vault — each offers two choices (keys 1 / 2).
+- **Chart Relay:** plant one lit relay (G, 50 credits) on any fully
+  surveyed world. It pays +15 credits every Sol, lights up on the map and
+  in flight, and is worth 200 score.
+- **Scan fragments:** every survey banks a chart fragment; three fragments
+  fit together and open a free card draft — even if an event or draft panel
+  was in the way, the draft waits and opens when the panel closes.
+- **Named beacons:** drop up to three named beacons (J) at the ship's
+  position — WAYPOINT, ECHO MARK, SAFE HARBOUR — marked on the system map
+  and in flight so you can find your way back to a good spot.
+- **Power routing:** one key (Y) cycles the ship's power between ENGINE
+  (+12% thrust), SHIELD (damage halved outside combat) and SCANNER (15%
+  faster scans). The HUD strip shows the current route.
+- **Survey streak:** consecutive surveys without docking pay +5 credits
+  each on top — the streak resets when you dock, so long runs out pay best.
+- **Near miss:** an asteroid grazing the hull without hitting pays +25
+  credits, once per pass.
+- **MOTH RUN:** when the Comet Moth event opens, a timed chase starts —
+  catch the comet before the window closes for a +150 credit bonus, shown
+  as a big gold banner with a live countdown.
+- **CHART CLOCK:** the Sol 48 deadline is a big gold clock across the top
+  of the screen, not small print. Every discovery in the log leads with its
+  credit price, and Ilya — the navigator — has a large manga portrait panel
+  in the flight view.
 - **Comet Moth:** a fast comet on a wide orbit, surveyable once for ice and
   data. Drift mines and two asteroid belts guard the lanes, and solar
   flares burn on a ~55 s cycle — shelter within 300 of the sun.

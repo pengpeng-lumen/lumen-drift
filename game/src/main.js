@@ -10,7 +10,7 @@ import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute } from './world.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -123,6 +123,17 @@ function frame(now) {
   if (pressed.market && world.phase === 'playing') toggleMarket(world);
   if (pressed.pulse && world.phase === 'playing') {
     if (firePulse(world)) playDiscovery();
+  }
+  // v5 breadth keys: G plants the Chart Relay, J drops a named beacon,
+  // Y cycles the power routing.
+  if (pressed.relay && world.phase === 'playing') {
+    if (plantRelay(world)) playDiscovery();
+  }
+  if (pressed.beacon && world.phase === 'playing') {
+    if (dropBeacon(world)) playDiscovery();
+  }
+  if (pressed.route && world.phase === 'playing') {
+    if (cyclePowerRoute(world)) playClick();
   }
   // Encounter controls first (they own keys 1-5, X and 0 while open).
   if (world.encounter !== null) {
@@ -246,7 +257,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-4.0.0',
+  version: 'lumen-drift-5.0.0',
 };
 
 requestAnimationFrame(frame);

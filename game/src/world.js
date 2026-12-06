@@ -10,6 +10,9 @@ import {
   ASTEROID_BELT2_INNER, ASTEROID_BELT2_OUTER, ASTEROID2_COUNT,
   ASTEROID_HIT_COOLDOWN, ASTEROID_HIT_DAMAGE, BLACKHOLE, METEORS, PULSAR,
   SCANNABLES, TRAFFIC, TWIN_ORBIT,
+  BEACON_MAX, BEACON_NAMES, FRAGMENTS_PER_DRAFT, MOTH_RUN_REWARD,
+  MOTH_RUN_WINDOW, NEAR_MISS_RANGE, NEAR_MISS_REWARD, POWER_ROUTES,
+  RELAY_COST, RELAY_TRICKLE, STREAK_BONUS,
   CARD_SMITH_REMOVE_COST, CARD_SMITH_UPGRADE_COST,
   COMET_ORBIT, COMET_SIZE, COMET_YIELD, CREW_MAX_LEVEL, CREW_XP_PER_LEVEL,
   DISCOVERIES_MAX, ENCOUNTERS, ENCOUNTER_ENERGY, ENCOUNTER_HAND_SIZE,
@@ -43,12 +46,14 @@ export function scanTime(world) {
     * Math.pow(0.9, crewLevel(world, 'ilya') * moodMult(world, 'ilya'))
     * Math.pow(0.85, world.mods?.scan || 0);
   if (roomDoubled(world, 'lab', 'ilya')) t *= 0.9;
+  if (world.powerRoute === 'SCANNER') t *= 0.85; // power routed to the scanner
   return t;
 }
 export function thrustPower(world) {
   let p = SHIP_THRUST * (1 + 0.15 * (world.upgrades.engine || 0))
     * (1 + 0.1 * (world.mods?.thrust || 0));
   if (roomDoubled(world, 'workshop', 'bex')) p *= 1.15;
+  if (world.powerRoute === 'ENGINE') p *= 1.12; // power routed to the engines
   return p;
 }
 export function solOf(world) {
@@ -113,6 +118,8 @@ export function scoreOf(world) {
     + (world.scannables?.filter((b) => b.surveyed).length ?? 0) * 100
     + (world.cards?.played ?? 0) * 10 + (world.cards?.encountersWon ?? 0) * 200
     + (world.cards?.deck.length ?? 0) * 5
+    + (world.relay ? 200 : 0) + (world.beacons?.length ?? 0) * 50
+    + (world.mothCaught ? 150 : 0) + (world.streak ?? 0) * 5
     + (world.phase === 'won' ? 1000 : 0);
 }
 
@@ -154,7 +161,9 @@ export function drawCards(world, n) {
 }
 
 // Hull damage goes through block first: shields absorb, then the hull bleeds.
+// Power routed to SHIELD halves damage outside card combat.
 export function damageHull(world, amount) {
+  if (world.powerRoute === 'SHIELD' && world.encounter === null) amount *= 0.5;
   let left = amount;
   if (world.block > 0) {
     const absorbed = Math.min(world.block, left);
@@ -228,7 +237,18 @@ export function createWorld(seed = 1, best = null) {
     mods: { scan: 0, hull: 0, fuel: 0, range: 0, luck: 0, shield: 0, thrust: 0, ear: 0, bees: 0 },
     drones: 0,
     pulseLeft: 1,
-    outpost: null, // set by planting a relay on a fully surveyed world (see below)
+    // v5 breadth systems (all real, all visible in HUD/map/log):
+    relay: null, // { planetId, name } — one lit Chart Relay, planted with G
+    relayLastSol: 0, // last sol the relay trickle was paid on
+    fragments: 0, // scan fragments banked; 3 fit together into a free draft
+    beacons: [], // { x, y, name } — up to 3 named beacons, dropped with J
+    powerRoute: 'ENGINE', // Y cycles ENGINE -> SHIELD -> SCANNER
+    streak: 0, // consecutive surveys since the last docking
+    dockedFlag: false, // true while the ship sits docked (streak resets once)
+    mothRun: null, // { until } — timed chase of the Comet Moth
+    mothCaught: false, // the Moth was caught inside its window this run
+    zoomOverride: 1, // staged screenshots frame a huge planet up close
+    outpost: null, // legacy alias: kept for the relay (see plantRelay)
     bestRun: best,
     // Roguelike deck: 10 starter cards (+ unlocks from the best run so far),
     // shuffled by a seeded rng so a run is reproducible from its seed.
@@ -319,6 +339,7 @@ export function createWorld(seed = 1, best = null) {
         x: Math.cos(angle) * radius, y: Math.sin(angle) * radius,
         angle, radius, speed, r: range(rng, 10, 26),
         rot: range(rng, 0, Math.PI * 2), vr: range(rng, -0.4, 0.4), verts,
+        nearMissed: false, // v5: a graze pays +25 cr once per pass
       });
     }
   };
@@ -453,6 +474,14 @@ function maybeTriggerEvent(world) {
   world.event = { def };
   addLog(world, `EVENT — ${def.title}`);
   showToast(world, `EVENT — ${def.title}`, 4);
+  // MOTH RUN: the comet event starts a timed chase — catch the Comet Moth
+  // before the window closes for a +150 cr bonus.
+  if (def.id === 'comet' && !world.comet.surveyed && world.mothRun === null) {
+    world.mothRun = { until: world.time + MOTH_RUN_WINDOW };
+    addLog(world, `☄ MOTH RUN — catch the Comet Moth before it leaves! +${MOTH_RUN_REWARD} cr if you scan it in time`);
+    showToast(world, `☄ MOTH RUN — catch the Comet Moth! +${MOTH_RUN_REWARD} cr`, 4);
+    spawnRing(world, world.comet.x, world.comet.y, '#f0d47a', 200);
+  }
 }
 
 export function chooseEvent(world, choiceIndex) {
@@ -476,6 +505,7 @@ export function chooseEvent(world, choiceIndex) {
   addLog(world, `${world.event.def.title}: chose "${choice.label}" — ${choice.desc}`);
   showToast(world, `${choice.label} — ${choice.desc}`, 3.5);
   world.event = null;
+  maybeOpenFragmentDraft(world); // fragments waited out the event panel
   return true;
 }
 
@@ -548,11 +578,14 @@ function finishScan(world) {
   const isComet = planet.id === 'comet';
   world.scan = null;
   const isBonus = planet.kind !== undefined && planet.kind.includes('bonus');
+  const isWorld = !isComet && !isBonus;
   if (!isComet && !isBonus) {
     planet.surveyed = true;
     world.surveyedCount += 1;
   }
   world.stats.scans += 1;
+  // Survey streak: consecutive world surveys without docking pay extra.
+  if (isWorld) world.streak += 1;
   const earBonus = world.mods.ear || 0;
   world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2 + earBonus);
   // Mara's botany: bio yields grow with her level and mood.
@@ -564,13 +597,35 @@ function finishScan(world) {
     world.resources[key] += yield_[key];
   }
   const luckBonus = 1 + 0.25 * (world.mods.luck || 0);
-  const earned = Math.round((20 + yieldTotal(yield_) * 2) * luckBonus);
+  const earned = Math.round((20 + yieldTotal(yield_) * 2) * luckBonus)
+    + (isWorld ? world.streak * STREAK_BONUS : 0);
   world.credits += earned;
+  // Scan fragments: every world survey banks one; three fit together into
+  // a free card draft (opened at the end of this scan).
+  let fragmentDraft = false;
+  if (isWorld) {
+    world.fragments += 1;
+    if (world.fragments >= FRAGMENTS_PER_DRAFT) fragmentDraft = true;
+  }
   const gains = formatYield(yield_);
+  const streakTag = isWorld && world.streak > 1 ? ` · STREAK ×${world.streak}` : '';
   if (isComet) {
     world.comet.surveyed = true;
-    addLog(world, `Comet Moth surveyed — ${gains} · +${earned} cr`);
-    showToast(world, `COMET MOTH surveyed — ${gains}`, 3.5);
+    // MOTH RUN: catching the comet inside its timed window pays +150 cr.
+    let mothBonus = 0;
+    if (world.mothRun !== null && world.time <= world.mothRun.until) {
+      mothBonus = MOTH_RUN_REWARD;
+      world.credits += mothBonus;
+      world.mothCaught = true;
+      world.mothRun = null;
+      burst(world, planet.x, planet.y, '#f0d47a', 50);
+      spawnFlash(world, 'rgba(240,212,122,0.35)', 0.6);
+      addLog(world, `☄ MOTH RUN CAUGHT — Comet Moth surveyed in time · +${earned + mothBonus} cr · ${gains}`);
+      showToast(world, `☄ MOTH RUN CAUGHT — +${mothBonus} cr bonus!`, 4);
+    } else {
+      addLog(world, `Comet Moth surveyed — +${earned} cr · ${gains}`);
+      showToast(world, `COMET MOTH surveyed — ${gains}`, 3.5);
+    }
     burst(world, planet.x, planet.y, '#a8e8f0', 30);
     return;
   }
@@ -578,7 +633,7 @@ function finishScan(world) {
   // not part of the 20-world Chart — no count, no event/draft/encounter.
   if (isBonus) {
     planet.surveyed = true;
-    addLog(world, `${planet.name} surveyed (bonus) — ${gains} · +${earned} cr`);
+    addLog(world, `${planet.name} surveyed (bonus) — +${earned} cr · ${gains}`);
     addLog(world, planet.lore);
     showToast(world, `${planet.name} surveyed — bonus find · ${gains}`, 3.5);
     burst(world, planet.x, planet.y, planet.accent, 30);
@@ -603,14 +658,14 @@ function finishScan(world) {
     world.echoShards += 1;
     const clue = world.clues.find((c) => c.id === planet.id);
     if (clue) clue.solved = true;
-    addLog(world, `♪ ECHO ${world.echoShards}/9 recovered on ${planet.name} — ${gains} · +${earned} cr`);
+    addLog(world, `♪ ECHO ${world.echoShards}/9 recovered on ${planet.name} — +${earned} cr · ${gains}${streakTag}`);
     addLog(world, `CLUE — ${planet.lore}`);
     showToast(world, `♪ ECHO ${world.echoShards}/9 — ${planet.name}`, 4);
     burst(world, planet.x, planet.y, '#f0d47a', 40);
     spawnFlash(world, 'rgba(240,212,122,0.30)', 0.5);
     spawnFloatText(world, planet.x, planet.y - planet.size - 50, '♪ ECHO FOUND', '#f0d47a');
   } else {
-    addLog(world, `Found ${planet.flavor} on ${planet.name} — ${gains} · +${earned} cr`);
+    addLog(world, `Found ${planet.flavor} on ${planet.name} — +${earned} cr · ${gains}${streakTag}`);
     addLog(world, planet.lore);
     showToast(world, `${planet.name} surveyed — ${gains}`, 3.5);
   }
@@ -627,6 +682,9 @@ function finishScan(world) {
   maybeTriggerEvent(world);
   maybeTriggerEncounter(world);
   if (world.encounter === null) maybeTriggerDraft(world);
+  // Scan fragments: three fit together into a free draft (deferred past
+  // any open event/draft/encounter panel).
+  if (fragmentDraft) maybeOpenFragmentDraft(world);
 }
 
 export function checkJobs(world) {
@@ -652,12 +710,10 @@ export function checkJobs(world) {
   }
 }
 
-function maybeTriggerDraft(world) {
-  if (world.draft !== null || world.event !== null || world.encounter !== null) return;
-  if (world.surveyedCount === 0 || world.surveyedCount % 2 !== 0) return;
-  if (world.draftsDone >= Math.floor(world.surveyedCount / 2)) return;
-  // Draft 1 of 3 NEW cards into the deck: rarity-weighted, seeded rng,
-  // never offering a card already at 3 copies.
+// Open a 1-of-3 card draft: rarity-weighted, seeded rng, never offering a
+// card already at 3 copies. Used by the 2-survey draft and by scan fragments.
+export function openDraft(world, forSurveys, fromEncounter = false) {
+  if (world.draft !== null) return false;
   const pool = CARDS.filter((c) => collectionCounts([...world.cards.deck, ...world.cards.hand, ...world.cards.discard, ...world.cards.exhaust])[c.id] < 3);
   const cards = [];
   const seen = new Set();
@@ -670,9 +726,90 @@ function maybeTriggerDraft(world) {
     const card = pickFrom[Math.floor(world.cardRng() * pickFrom.length)];
     if (card && !seen.has(card.id)) { seen.add(card.id); cards.push(card); }
   }
-  if (cards.length === 0) return;
-  world.draft = { cards, forSurveys: world.surveyedCount };
-  addLog(world, `CARD DRAFT — choose 1 of 3 cards for your deck (after ${world.surveyedCount} surveys)`);
+  if (cards.length === 0) return false;
+  world.draft = { cards, forSurveys, fromEncounter };
+  return true;
+}
+
+// Scan fragments, deferred: three fit together into a free draft. If a
+// panel (event/draft/encounter) is open, the draft waits until it closes.
+function maybeOpenFragmentDraft(world) {
+  if (world.fragments < FRAGMENTS_PER_DRAFT) return false;
+  if (world.encounter !== null || world.event !== null || world.draft !== null) return false;
+  if (!openDraft(world, world.surveyedCount)) return false;
+  world.fragments = 0;
+  addLog(world, `CHART FRAGMENTS 3/3 — the fragments fit together · draft a card!`);
+  showToast(world, 'CHART FRAGMENTS 3/3 — draft a card!', 3.5);
+  return true;
+}
+
+function maybeTriggerDraft(world) {
+  if (world.draft !== null || world.event !== null || world.encounter !== null) return;
+  if (world.surveyedCount === 0 || world.surveyedCount % 2 !== 0) return;
+  if (world.draftsDone >= Math.floor(world.surveyedCount / 2)) return;
+  if (openDraft(world, world.surveyedCount)) {
+    addLog(world, `CARD DRAFT — choose 1 of 3 cards for your deck (after ${world.surveyedCount} surveys)`);
+  }
+}
+
+// --- v5 breadth systems ---
+
+// Plant the Chart Relay (G): one lit relay on a fully surveyed world near
+// the ship. Costs 50 cr; it trickles +15 cr every Sol and lights up the map.
+export function plantRelay(world) {
+  if (world.phase !== 'playing' || world.event !== null || world.encounter !== null) return false;
+  if (world.relay !== null) {
+    showToast(world, `Chart Relay already planted on ${world.relay.name}`);
+    return false;
+  }
+  const near = nearestPlanet(world, 400);
+  if (!near || !near.planet.surveyed) {
+    showToast(world, 'Plant the relay on a fully surveyed world — fly close to one');
+    return false;
+  }
+  if (world.credits < RELAY_COST) {
+    showToast(world, `Need ${RELAY_COST} cr for the Chart Relay — you have ${world.credits}`);
+    return false;
+  }
+  world.credits -= RELAY_COST;
+  world.relay = { planetId: near.planet.id, name: near.planet.name };
+  world.outpost = world.relay;
+  world.relayLastSol = solOf(world);
+  burst(world, near.planet.x, near.planet.y, '#f0d47a', 30);
+  spawnRing(world, near.planet.x, near.planet.y, '#f0d47a', 180);
+  spawnFloatText(world, near.planet.x, near.planet.y - near.planet.size - 30, 'CHART RELAY LIT ★', '#f0d47a');
+  addLog(world, `CHART RELAY planted on ${near.planet.name} — +${RELAY_TRICKLE} cr every Sol · -${RELAY_COST} cr`);
+  showToast(world, `CHART RELAY lit on ${near.planet.name} — +${RELAY_TRICKLE} cr/Sol`, 4);
+  return true;
+}
+
+// Drop a named beacon (J) at the ship's position: up to 3, shown on the
+// map and in flight, named in turn WAYPOINT / ECHO MARK / SAFE HARBOUR.
+export function dropBeacon(world) {
+  if (world.phase !== 'playing' || world.event !== null || world.encounter !== null) return false;
+  if (world.beacons.length >= BEACON_MAX) {
+    showToast(world, `Beacon limit reached (${BEACON_MAX}) — the map is full`);
+    return false;
+  }
+  const name = BEACON_NAMES[world.beacons.length];
+  world.beacons.push({ x: world.ship.x, y: world.ship.y, name });
+  spawnRing(world, world.ship.x, world.ship.y, '#f0d47a', 120);
+  addLog(world, `Beacon dropped: ${name} — marked on the map`);
+  showToast(world, `Beacon ${name} dropped — find it on the map (M)`, 3);
+  return true;
+}
+
+// Cycle the ship's power routing (Y): ENGINE -> SHIELD -> SCANNER -> ENGINE.
+export function cyclePowerRoute(world) {
+  if (world.phase !== 'playing') return false;
+  const i = POWER_ROUTES.indexOf(world.powerRoute);
+  world.powerRoute = POWER_ROUTES[(i + 1) % POWER_ROUTES.length];
+  const what = world.powerRoute === 'ENGINE' ? 'thrust +12%'
+    : world.powerRoute === 'SHIELD' ? 'damage halved outside combat'
+    : 'scan 15% faster';
+  addLog(world, `POWER routed to ${world.powerRoute} — ${what}`);
+  showToast(world, `POWER → ${world.powerRoute} — ${what}`, 3);
+  return true;
 }
 
 export function chooseDraft(world, choiceIndex) {
@@ -687,6 +824,7 @@ export function chooseDraft(world, choiceIndex) {
   addLog(world, `Draft picked: ${card.name} — ${card.desc} (deck now ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards)`);
   showToast(world, `${card.name} added to your deck`, 3.5);
   world.draft = null;
+  maybeOpenFragmentDraft(world); // fragments waited out the draft panel
   return true;
 }
 
@@ -1054,6 +1192,15 @@ function stepAsteroids(world, dt) {
   const ship = world.ship;
   for (const a of world.asteroids) {
     const d = distance(ship.x, ship.y, a.x, a.y);
+    // Near miss: an asteroid grazing the hull pays +25 cr, once per pass.
+    if (d < a.r + SHIP_RADIUS + NEAR_MISS_RANGE && d >= a.r + SHIP_RADIUS && !a.nearMissed) {
+      a.nearMissed = true;
+      world.credits += NEAR_MISS_REWARD;
+      spawnFloatText(world, ship.x, ship.y - 40, `NEAR MISS +${NEAR_MISS_REWARD} cr`, '#f0d47a');
+      addLog(world, `NEAR MISS — an asteroid grazed the hull · +${NEAR_MISS_REWARD} cr`);
+    } else if (d > a.r + SHIP_RADIUS + NEAR_MISS_RANGE + 80) {
+      a.nearMissed = false;
+    }
     if (d < a.r + SHIP_RADIUS && world.hitCooldown <= 0) {
       damageHull(world, ASTEROID_HIT_DAMAGE);
       world.stats.hits += 1;
@@ -1229,6 +1376,19 @@ export function stepWorld(world, input, dt) {
   stepFlare(world, dt);
   stepMines(world, dt);
   stepDrones(world, dt);
+  // Chart Relay trickle: +15 cr every new Sol while the relay stands.
+  if (world.relay !== null && solOf(world) > world.relayLastSol) {
+    world.relayLastSol = solOf(world);
+    world.credits += RELAY_TRICKLE;
+    spawnFloatText(world, world.ship.x, world.ship.y - 40, `RELAY +${RELAY_TRICKLE} cr`, '#f0d47a');
+    addLog(world, `CHART RELAY on ${world.relay.name} paid out — +${RELAY_TRICKLE} cr`);
+  }
+  // MOTH RUN expiry: the comet slips away when the window closes.
+  if (world.mothRun !== null && world.time > world.mothRun.until) {
+    world.mothRun = null;
+    addLog(world, 'The Comet Moth slipped away — the MOTH RUN is over');
+    showToast(world, 'The Comet Moth slipped away…', 3);
+  }
   // Bex mends the hull in flight, faster when she is bright.
   if (crewLevel(world, 'bex') >= 1 && world.ship.hull < hullMax(world) && world.ship.hull > 0) {
     world.ship.hull = Math.min(hullMax(world), world.ship.hull + 0.5 * crewLevel(world, 'bex') * moodMult(world, 'bex') * dt);
@@ -1247,6 +1407,14 @@ export function stepWorld(world, input, dt) {
   }
 
   if (nearStation(world)) {
+    // Docking resets the survey streak (once per arrival).
+    if (!world.dockedFlag) {
+      world.dockedFlag = true;
+      if (world.streak > 0) {
+        addLog(world, `Docked — survey streak ×${world.streak} banked`);
+        world.streak = 0;
+      }
+    }
     const ship = world.ship;
     if (ship.fuel < fuelMax(world) || ship.hull < hullMax(world)) {
       ship.fuel = Math.min(fuelMax(world), ship.fuel + REFUEL_RATE * dt);
@@ -1260,6 +1428,8 @@ export function stepWorld(world, input, dt) {
       addLog(world, `Docked — the First Chart replayed in ${formatTime(world.time)} · score ${scoreOf(world)}`);
       return;
     }
+  } else {
+    world.dockedFlag = false; // away from the station: a new streak can start
   }
 
   for (const p of world.fx) {

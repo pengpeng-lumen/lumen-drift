@@ -25,14 +25,15 @@ function surveyPlanet(world, id, atTime) {
     .filter(([, v]) => v > 0)
     .map(([k, v]) => `+${v} ${k.toUpperCase()}`)
     .join(' · ');
+  const price = 20 + yieldTotal(p.yield) * 2;
   if (p.echo) {
     world.echoShards += 1;
     const clue = world.clues.find((c) => c.id === p.id);
     if (clue) clue.solved = true;
-    world.log.push({ t: atTime, text: `♪ ECHO ${world.echoShards}/9 recovered on ${p.name} — ${gains}` });
+    world.log.push({ t: atTime, text: `♪ ECHO ${world.echoShards}/9 recovered on ${p.name} — +${price} cr · ${gains}` });
     world.log.push({ t: atTime, text: `CLUE — ${p.lore}` });
   } else {
-    world.log.push({ t: atTime, text: `Found ${p.flavor} on ${p.name} — ${gains}` });
+    world.log.push({ t: atTime, text: `Found ${p.flavor} on ${p.name} — +${price} cr · ${gains}` });
     world.log.push({ t: atTime, text: p.lore });
   }
   // Crew XP for the world's specialist.
@@ -63,10 +64,11 @@ export function stageShot(world, name) {
   world.comet.y = Math.sin(2.7) * 2920;
 
   if (name === 'cover') {
-    // Ship closing on Hush-21 (big silent-sea world, an Echo), six worlds
-    // already in the log, the Silent Choir event open, one Lantern Bee in
-    // formation — HUD, log, clue web, job board and choice panel all read
-    // at a glance.
+    // v5 cover: the camera zooms in on Ossa-7, our amber gas giant — it fills
+    // 40%+ of the frame, the big bright manga ship crossing its lower edge,
+    // nebula + traffic + meteors behind, Ilya's portrait left, the MOTH RUN
+    // banner live, the Chart Relay lit on Ossa, two beacons dropped, the
+    // Silent Choir event open on the left (never touching the job board).
     surveyPlanet(world, 'keth', 96);
     surveyPlanet(world, 'vela', 150);
     surveyPlanet(world, 'iro', 214);
@@ -79,9 +81,23 @@ export function stageShot(world, name) {
     drawCards(world, 5);
     addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
-    const hush = findPlanet(world, 'hush');
-    placeShipNear(world, hush, -230, 140);
-    world.mouseTarget = { x: hush.x, y: hush.y };
+    // v5 systems, staged: relay lit on Ossa, two beacons, fragments 2/3,
+    // streak x6, power on SHIELD, and the MOTH RUN chase live (60s left).
+    world.relay = { planetId: 'ossa', name: 'Ossa-7' };
+    world.outpost = world.relay;
+    world.fragments = 2;
+    world.streak = 6;
+    world.powerRoute = 'SHIELD';
+    world.mothRun = { until: world.time + 60 };
+    // Zoom in: Ossa-7 (radius 48) renders 144px — 40% of the frame height.
+    world.zoomOverride = 3;
+    const ossa = findPlanet(world, 'ossa');
+    placeShipNear(world, ossa, -62, 40); // Ossa centre lands at x 826, so its capped label lines fit the clear band between the event panel (ends x 720) and the log (starts x 930)
+    world.beacons = [
+      { x: world.ship.x - 130, y: world.ship.y + 100, name: 'WAYPOINT' },
+      { x: world.ship.x + 140, y: world.ship.y + 100, name: 'ECHO MARK' },
+    ];
+    world.mouseTarget = { x: ossa.x, y: ossa.y };
     world.event = { def: EVENTS[0] };
     world.eventsDone = ['choir'];
     return true;
@@ -103,6 +119,17 @@ export function stageShot(world, name) {
     drawCards(world, 5);
     addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
+    // v5 on the map: relay lit on Ossa-7, two named beacons, fragments 1/3.
+    world.relay = { planetId: 'ossa', name: 'Ossa-7' };
+    world.outpost = world.relay;
+    const ossaM = findPlanet(world, 'ossa');
+    world.beacons = [
+      { x: ossaM.x - 300, y: ossaM.y + 260, name: 'WAYPOINT' },
+      { x: findPlanet(world, 'keth').x + 200, y: findPlanet(world, 'keth').y - 180, name: 'ECHO MARK' },
+    ];
+    world.fragments = 1;
+    world.streak = 3;
+    world.powerRoute = 'ENGINE';
     const fable = findPlanet(world, 'fable');
     placeShipNear(world, fable, -320, 180);
     world.phase = 'map';
@@ -157,6 +184,20 @@ export function stageShot(world, name) {
     world.mods.scan = 1;
     world.mods.ear = 1;
     world.mods.luck = 1;
+    // v5 at the win: the MOTH RUN was caught, the relay stands on Ossa-7,
+    // three beacons mark the route home.
+    world.mothCaught = true;
+    world.relay = { planetId: 'ossa', name: 'Ossa-7' };
+    world.outpost = world.relay;
+    const ossaW = findPlanet(world, 'ossa');
+    world.beacons = [
+      { x: ossaW.x - 300, y: ossaW.y + 260, name: 'WAYPOINT' },
+      { x: findPlanet(world, 'keth').x + 200, y: findPlanet(world, 'keth').y - 180, name: 'ECHO MARK' },
+      { x: world.station.x + 260, y: world.station.y + 180, name: 'SAFE HARBOUR' },
+    ];
+    world.fragments = 0;
+    world.streak = 12;
+    world.powerRoute = 'SCANNER';
     for (const job of world.jobs) job.done = true;
     world.stats.scans = 21;
     world.stats.hits = 1;

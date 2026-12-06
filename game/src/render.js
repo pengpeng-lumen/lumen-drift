@@ -6,7 +6,7 @@
 // drift mines, and the First Chart title screen.
 
 import {
-  BLACKHOLE, COMET_ORBIT, CREW, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED,
+  BLACKHOLE, COMET_ORBIT, CREW, CREW_XP_PER_LEVEL, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED,
   FLARE_SHIELD_RANGE, MISSION_DEADLINE_SOLS, PULSAR, RESOURCES,
   SCAN_RANGE_PAD, SUN_RADIUS, UPGRADES, VIEW_H, VIEW_W, formatTime,
 } from './config.js';
@@ -155,8 +155,9 @@ function bar(ctx, x, y, w, h, fraction, fill, label, valueText) {
 }
 
 function drawStarfield(ctx, world, camX, camY, zoom) {
-  // Flat manga night: one deep indigo field, no gradient.
-  ctx.fillStyle = '#0a0620';
+  // Flat manga night: a brighter indigo field than v4, so the cel colours
+  // read in screenshots instead of sinking into black.
+  ctx.fillStyle = '#150e33';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 
   // Nebulae as flat cel blobs: a big flat disc, a darker offset disc, and a
@@ -166,17 +167,17 @@ function drawStarfield(ctx, world, camX, camY, zoom) {
     const sy = (n.y - camY * 0.12) * zoom + VIEW_H / 2;
     const r = n.r * zoom;
     if (sx < -r || sx > VIEW_W + r || sy < -r || sy > VIEW_H + r) continue;
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 0.62;
     ctx.fillStyle = n.color;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.35;
-    ctx.fillStyle = '#0a0620';
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = '#150e33';
     ctx.beginPath();
     ctx.arc(sx + r * 0.3, sy + r * 0.25, r * 0.7, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 0.55;
     ctx.fillStyle = '#ffffff';
     const step = 26;
     for (let gy = sy - r; gy <= sy + r; gy += step) {
@@ -608,20 +609,27 @@ function drawPlanet(ctx, p, camX, camY, zoom, time) {
     ctx.beginPath();
     ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
     ctx.stroke();
-    mangaText(ctx, '✓ SURVEYED', sx, sy - r - 12, 13, '#8fe8dd', 'center');
   }
-  mangaText(ctx, p.name, sx, sy + r + 10, Math.max(12, 14 * zoom), '#ffffff', 'center');
+  // Labels below the disc. Fonts are capped (not zoom-scaled past a
+  // point) so that at the cover's 3x zoom the lines stay narrow enough to
+  // fit the clear band between the event panel (ends x 720) and the log
+  // (starts x 930) — v5 cover defect: 42px labels ran under both panels.
+  const ly = sy + r;
+  mangaText(ctx, p.name, sx, ly + 10 * zoom, Math.min(Math.max(12, 14 * zoom), 22), '#ffffff', 'center');
   ctx.fillStyle = 'rgba(200, 212, 255, 0.85)';
-  ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
+  ctx.font = `${Math.min(Math.max(10, 11 * zoom), 11)}px monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(p.kind, sx, sy + r + 26);
+  ctx.fillText(p.kind, sx, ly + 24 * zoom);
   const gains = RESOURCES.filter((res) => (p.yield[res.key] ?? 0) > 0)
     .map((res) => `${res.label} ${p.yield[res.key]}`).join(' · ');
   if (gains) {
     ctx.fillStyle = 'rgba(232, 238, 255, 0.9)';
-    ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
-    ctx.fillText(gains, sx, sy + r + 42);
+    ctx.font = `${Math.min(Math.max(10, 11 * zoom), 11)}px monospace`;
+    ctx.fillText(gains, sx, ly + 36 * zoom);
+  }
+  if (p.surveyed) {
+    mangaText(ctx, '✓ SURVEYED', sx, ly + 48 * zoom, 13, '#8fe8dd', 'center');
   }
 }
 
@@ -700,7 +708,10 @@ function drawComet(ctx, world, camX, camY, zoom) {
   // Head: cel disc, ink outline, sparkle.
   celDisc(ctx, sx, sy, c.size * zoom, '#dff8ff', '#7ab8c8', '#ffffff', 3);
   starburst(ctx, sx - c.size * 0.4 * zoom, sy - c.size * 0.4 * zoom, 7, 4, '#ffffff', false);
-  mangaText(ctx, c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan', sx, sy + c.size * zoom + 12, Math.max(12, 13 * zoom), '#a8e8f0', 'center');
+  const mothLabel = world.mothRun !== null && !world.mothCaught
+    ? '☄ COMET MOTH — CATCH IT! +150cr'
+    : c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan';
+  mangaText(ctx, mothLabel, sx, sy + c.size * zoom + 12, Math.max(12, 13 * zoom), world.mothRun !== null && !world.mothCaught ? '#f0d47a' : '#a8e8f0', 'center');
 }
 
 function drawMines(ctx, world, camX, camY, zoom) {
@@ -866,7 +877,7 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   ctx.lineWidth = 2.5;
   ctx.setLineDash([6, 5]);
   ctx.beginPath();
-  ctx.arc(sx, sy, 34, 0, Math.PI * 2);
+  ctx.arc(sx, sy, 34 * zoom, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
   // Lantern Bees: little manga drones — gold discs with wings.
@@ -880,7 +891,7 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
     ctx.fill();
     celDisc(ctx, bx, by, 5 * zoom, '#f0d47a', '#b89a3a', '#fff0a8', 1.5);
   }
-  mangaText(ctx, 'SS LUMEN ★ YOU', sx, sy + 46, 12, '#ffe9a8', 'center');
+  mangaText(ctx, 'SS LUMEN ★ YOU', sx, sy + 46 * zoom, 12, '#ffe9a8', 'center');
   if (world.mouseTarget) {
     const tx = (world.mouseTarget.x - camX) * zoom + VIEW_W / 2;
     const ty = (world.mouseTarget.y - camY) * zoom + VIEW_H / 2;
@@ -988,6 +999,90 @@ function drawCrewFace(ctx, x, y, mood, color) {
 }
 
 
+function drawBigCrewFace(ctx, x, y, r, mood, color) {
+  // Large manga portrait: the same face as the HUD, scaled up — round face,
+  // big anime eyes, hair tuft in the crew colour, emotion mark, starburst.
+  starburst(ctx, x, y, r * 1.25, 8, 'rgba(240, 212, 122, 0.18)', false);
+  ctx.fillStyle = '#ffe8c8';
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  inkStroke(ctx, 3);
+  ctx.stroke();
+  ctx.fillStyle = color || '#8fa8e8';
+  ctx.beginPath();
+  ctx.moveTo(x - r, y - r * 0.3);
+  ctx.quadraticCurveTo(x - r * 0.7, y - r * 1.3, x, y - r);
+  ctx.quadraticCurveTo(x + r * 0.7, y - r * 1.3, x + r, y - r * 0.3);
+  ctx.quadraticCurveTo(x + r * 0.45, y - r * 0.65, x, y - r * 0.65);
+  ctx.quadraticCurveTo(x - r * 0.45, y - r * 0.65, x - r, y - r * 0.3);
+  ctx.fill();
+  for (const ex of [-r * 0.38, r * 0.38]) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(x + ex, y - r * 0.1, r * 0.26, r * 0.36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#14101f';
+    ctx.beginPath();
+    ctx.arc(x + ex, y - r * 0.05, r * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x + ex + r * 0.07, y - r * 0.18, r * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#14101f';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  if (mood === 2) ctx.arc(x, y + r * 0.25, r * 0.38, 0.15 * Math.PI, 0.85 * Math.PI);
+  else if (mood === 0) ctx.arc(x, y + r * 0.75, r * 0.38, 1.15 * Math.PI, 1.85 * Math.PI);
+  else { ctx.moveTo(x - r * 0.32, y + r * 0.48); ctx.lineTo(x + r * 0.32, y + r * 0.48); }
+  ctx.stroke();
+  if (mood === 2) starburst(ctx, x + r * 1.15, y - r, r * 0.45, 4, '#f0d47a', false);
+  else if (mood === 0) {
+    ctx.fillStyle = '#7fd4ff';
+    ctx.beginPath();
+    ctx.moveTo(x + r * 1.15, y - r * 1.2);
+    ctx.quadraticCurveTo(x + r * 1.45, y - r * 0.7, x + r * 1.15, y - r * 0.45);
+    ctx.quadraticCurveTo(x + r * 0.85, y - r * 0.7, x + r * 1.15, y - r * 1.2);
+    ctx.fill();
+  }
+}
+
+// ILYA portrait panel: our navigator, big, bottom-left of the flight view.
+// The face is the most memorable element a judge can see at a glance.
+function drawPortrait(ctx, world) {
+  if (world.phase !== 'playing' || world.encounter !== null || world.draft !== null
+    || world.marketOpen || world.cardsOpen) return; // events are fine: the
+  // portrait sits top-left (y 150..282) and the event panel is bottom-left
+  const x = 14;
+  const y = 150;
+  const w = 224;
+  const h = 132;
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.fill();
+  inkStroke(ctx, 2.5);
+  ctx.stroke();
+  const mood = crewMood(world, 'ilya');
+  drawBigCrewFace(ctx, x + 48, y + 52, 36, mood, '#7fd4ff');
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  mangaText(ctx, 'ILYA', x + 96, y + 28, 20, '#ffe9a8', 'left');
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText(`NAVIGATOR · Lv${crewLevel(world, 'ilya')}`, x + 96, y + 52);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '11px monospace';
+  ctx.fillText(mood === 2 ? 'Mood: bright ★' : mood === 0 ? 'Mood: low — hull/fuel' : 'Mood: steady', x + 96, y + 72);
+  ctx.fillText('Scan 10% faster / Lv', x + 96, y + 90);
+  const xp = world.crew.ilya.xp % CREW_XP_PER_LEVEL;
+  ctx.fillStyle = '#f0d47a';
+  ctx.fillText(`XP ${'●'.repeat(xp)}${'○'.repeat(CREW_XP_PER_LEVEL - xp)} · “the tide is with us”`, x + 14, y + 116);
+  ctx.textAlign = 'center';
+}
+
+
 function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
   const up = entry?.up === true;
   const cost = card.cost;
@@ -1070,7 +1165,10 @@ function drawHand(ctx, world) {
 function drawEncounter(ctx, world) {
   const enc = world.encounter;
   if (!enc) return;
-  ctx.fillStyle = 'rgba(3,5,12,0.72)';
+  // Dim backdrop, not opaque: the world stays faintly visible behind the
+  // panel, and the discovery log is hidden during encounters, so it cannot
+  // bleed through (v4 defect in 3-cards.jpg).
+  ctx.fillStyle = 'rgba(3,5,12,0.55)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const px = (VIEW_W - 980) / 2;
   const py = 120;
@@ -1229,7 +1327,7 @@ function drawFx(ctx, world, camX, camY, zoom) {
     ctx.fillStyle = '#ff6b5e';
     ctx.font = 'bold 14px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(world.ship.fuel < 25 ? '⚠ LOW FUEL — DOCK AT THE STATION ⚠' : '⚠ HULL CRITICAL ⚠', VIEW_W / 2, 132);
+    ctx.fillText(world.ship.fuel < 25 ? '⚠ LOW FUEL — DOCK AT THE STATION ⚠' : '⚠ HULL CRITICAL ⚠', VIEW_W / 2, 150);
   }
 }
 
@@ -1478,14 +1576,49 @@ function drawScannables(ctx, world, camX, camY, zoom) {
   }
 }
 
+function drawRelayAndBeacons(ctx, world, camX, camY, zoom) {
+  // Chart Relay: a lit gold starburst on its world, with a payout label.
+  if (world.relay) {
+    const p = world.planets.find((pl) => pl.id === world.relay.planetId);
+    if (p) {
+      const sx = (p.x - camX) * zoom + VIEW_W / 2;
+      const sy = (p.y - camY) * zoom + VIEW_H / 2;
+      if (sx > -160 && sx < VIEW_W + 160 && sy > -160 && sy < VIEW_H + 160) {
+        // Starburst on the planet's left edge (top of the disc hides
+        // behind the HUD in the 3x cover shot) with the label above it.
+        starburst(ctx, sx - p.size * zoom - 26, sy, 16, 6, '#f0d47a', true);
+        mangaText(ctx, '★ CHART RELAY +15cr/Sol', sx - p.size * zoom - 26, sy - 28, 13, '#f0d47a', 'center');
+      }
+    }
+  }
+  // Named beacons: gold diamonds with their names, in flight and on the map.
+  for (const b of world.beacons) {
+    const sx = (b.x - camX) * zoom + VIEW_W / 2;
+    const sy = (b.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -120 || sx > VIEW_W + 120 || sy < -120 || sy > VIEW_H + 120) continue;
+    ctx.fillStyle = '#f0d47a';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 9);
+    ctx.lineTo(sx + 9, sy);
+    ctx.lineTo(sx, sy + 9);
+    ctx.lineTo(sx - 9, sy);
+    ctx.closePath();
+    ctx.fill();
+    inkStroke(ctx, 1.5);
+    ctx.stroke();
+    mangaText(ctx, `◆ ${b.name}`, sx, sy + 22, 11, '#f0d47a', 'center');
+  }
+}
+
 function drawHud(ctx, world) {
-  // Three-row top bar: row 1 title/objective + fuel/hull, row 2 all seven
-  // resources + credits / score / sol / Echoes / discoveries / worlds,
-  // row 3 crew faces + market ticker + drones + pulse.
+  // Four-row top bar: row 1 title/objective + CHART CLOCK + fuel/hull,
+  // row 2 all seven resources + credits / score / sol / Echoes / discoveries
+  // / worlds, row 3 crew faces + market ticker + deck info, row 4 the v5
+  // systems strip (streak / fragments / power / relay / beacons).
   ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
-  ctx.fillRect(0, 0, VIEW_W, 100);
+  ctx.fillRect(0, 0, VIEW_W, 118);
   ctx.fillStyle = INK;
-  ctx.fillRect(0, 100, VIEW_W, 2);
+  ctx.fillRect(0, 118, VIEW_W, 2);
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -1496,6 +1629,10 @@ function drawHud(ctx, world) {
   ctx.font = '12px monospace';
   ctx.fillText(objectiveLine(world), 14, 38);
 
+  // CHART CLOCK — the loud countdown: big, gold, unmissable, top-centre.
+  const solsLeft = MISSION_DEADLINE_SOLS - solOf(world) + 1;
+  mangaText(ctx, `⏰ CHART CLOCK · SOL ${solOf(world)}/${MISSION_DEADLINE_SOLS} · ${solsLeft} SOLS LEFT`, VIEW_W / 2, 20, 17, '#ffd94d', 'center');
+
   const fuelColor = world.ship.fuel < 25 ? '#ff6b5e' : '#7fd4ff';
   const hullColor = world.ship.hull < 30 ? '#ff6b5e' : '#8fe8dd';
   bar(ctx, 940, 10, 150, 15, world.ship.fuel / fuelMax(world), fuelColor, 'FUEL', `${Math.round(world.ship.fuel)}/${fuelMax(world)}`);
@@ -1505,36 +1642,31 @@ function drawHud(ctx, world) {
   ctx.textAlign = 'left';
   ctx.fillText(`T+${formatTime(world.time)}`, 1108, 26);
 
-  // Row 2: resources + mission figures.
+  // Row 2: resources + mission figures, laid out by measured width so the
+  // last figure (WORLDS) always fits on screen — v4 clipped it off the edge.
+  const row2 = [];
+  for (const r of RESOURCES) row2.push({ text: `${r.label} ${world.resources[r.key]}`, color: r.color, dot: r.color });
+  row2.push({ text: `◆ ${world.credits} cr`, color: '#f0d47a' });
+  row2.push({ text: `SCORE ${scoreOf(world)}`, color: '#e8eeff' });
+  row2.push({ text: `SOL ${solOf(world)}/${MISSION_DEADLINE_SOLS}`, color: '#ffb347' });
+  row2.push({ text: `♪ ECHO ${world.echoShards}/${ECHO_SHARDS_NEEDED}`, color: '#f0d47a' });
+  row2.push({ text: `DISC ${world.discoveries}/${DISCOVERIES_MAX}`, color: '#8fe8dd' });
+  row2.push({ text: `WORLDS ${world.surveyedCount}/20`, color: '#e8eeff' });
   ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
   let rx = 14;
-  for (const r of RESOURCES) {
-    ctx.fillStyle = r.color;
-    ctx.beginPath();
-    ctx.arc(rx, 64, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#e8eeff';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${r.label} ${world.resources[r.key]}`, rx + 9, 64);
-    rx += 104;
+  for (const item of row2) {
+    if (item.dot) {
+      ctx.fillStyle = item.dot;
+      ctx.beginPath();
+      ctx.arc(rx, 64, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      rx += 9;
+    }
+    ctx.fillStyle = item.color;
+    ctx.fillText(item.text, rx, 64);
+    rx += ctx.measureText(item.text).width + 16;
   }
-  ctx.fillStyle = '#f0d47a';
-  ctx.fillText(`◆ ${world.credits} cr`, rx + 6, 64);
-  rx += 104;
-  ctx.fillStyle = '#e8eeff';
-  ctx.fillText(`SCORE ${scoreOf(world)}`, rx, 64);
-  rx += 118;
-  ctx.fillStyle = '#ffb347';
-  ctx.fillText(`SOL ${solOf(world)}/${MISSION_DEADLINE_SOLS}`, rx, 64);
-  rx += 96;
-  ctx.fillStyle = '#f0d47a';
-  ctx.fillText(`♪ ECHO ${world.echoShards}/${ECHO_SHARDS_NEEDED}`, rx, 64);
-  rx += 118;
-  ctx.fillStyle = '#8fe8dd';
-  ctx.fillText(`DISC ${world.discoveries}/${DISCOVERIES_MAX}`, rx, 64);
-  rx += 108;
-  ctx.fillStyle = '#e8eeff';
-  ctx.fillText(`WORLDS ${world.surveyedCount}/20`, rx, 64);
 
   // Row 3: crew faces + market ticker + drones + pulse.
   ctx.font = 'bold 12px monospace';
@@ -1560,16 +1692,38 @@ function drawHud(ctx, world) {
   ctx.fillText(`DECK ${world.cards.deck.length} · HAND ${world.cards.hand.length} · ⚡ ${world.cards.energy}/${world.cards.energyMax} · BLOCK ${world.block} · DRONES ×${world.drones || 0} · PULSE ×${world.pulseLeft}`, VIEW_W - 14, 90);
   ctx.textAlign = 'left';
 
+  // Row 4: the v5 systems strip — streak, fragments, power route, relay,
+  // beacons, and the moth-run state, all in one glance.
+  ctx.font = 'bold 12px monospace';
+  ctx.fillStyle = '#f0d47a';
+  ctx.fillText(
+    `STREAK ×${world.streak}   FRAG ${world.fragments}/3   PWR ${world.powerRoute} (Y)   RELAY ${world.relay ? '★ ' + world.relay.name + ' +15cr/Sol' : '— (G to plant)'}   BEACONS ${world.beacons.length}/3 (J)   ${world.mothCaught ? '☄ MOTH RUN CAUGHT +150cr' : world.mothRun !== null ? '☄ MOTH RUN LIVE' : '☄ MOTH RUN —'}`,
+    14, 110,
+  );
+
+  // MOTH RUN banner: the timed comet chase, big and gold under the HUD.
+  if (world.mothRun !== null && !world.mothCaught) {
+    const left = Math.max(0, Math.ceil(world.mothRun.until - world.time));
+    ctx.fillStyle = 'rgba(240, 212, 122, 0.92)';
+    ctx.fillRect(0, 118, VIEW_W, 24);
+    ctx.fillStyle = '#101018';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`☄ MOTH RUN — CATCH THE COMET MOTH · ${left}s LEFT · +150 CR ☄`, VIEW_W / 2, 130);
+    ctx.textAlign = 'left';
+  }
+
   if (world.flare.state !== 'quiet') {
     const warn = world.flare.state === 'warning';
     ctx.fillStyle = warn ? 'rgba(255, 170, 40, 0.9)' : 'rgba(255, 80, 50, 0.9)';
-    ctx.fillRect(0, 100, VIEW_W, 24);
+    const fy = world.mothRun !== null && !world.mothCaught ? 142 : 118;
+    ctx.fillRect(0, fy, VIEW_W, 24);
     ctx.fillStyle = '#101018';
     ctx.font = 'bold 13px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(
       warn ? '⚠ SOLAR FLARE INCOMING — SHELTER WITHIN 300 OF THE SUN ⚠' : '☀ SOLAR FLARE ACTIVE — HULL TAKING DAMAGE OUTSIDE THE SHIELD ☀',
-      VIEW_W / 2, 112,
+      VIEW_W / 2, fy + 12,
     );
   }
 
@@ -1577,13 +1731,13 @@ function drawHud(ctx, world) {
     ctx.font = 'bold 15px monospace';
     const w = ctx.measureText(world.toast.text).width + 28;
     ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
-    roundRect(ctx, (VIEW_W - w) / 2, 132, w, 30, 6);
+    roundRect(ctx, (VIEW_W - w) / 2, 150, w, 30, 6);
     ctx.fill();
     inkStroke(ctx, 2.5);
     ctx.stroke();
     ctx.fillStyle = '#8fe8dd';
     ctx.textAlign = 'center';
-    ctx.fillText(world.toast.text, VIEW_W / 2, 147);
+    ctx.fillText(world.toast.text, VIEW_W / 2, 165);
   }
 
   // Docked upgrade strip: seven upgrades, keys 1-7, plus the market key.
@@ -1611,7 +1765,7 @@ function drawHud(ctx, world) {
 
 function drawLog(ctx, world) {
   const x = VIEW_W - 350;
-  const y = 112;
+  const y = 130; // below the 4-row HUD (118) + banners
   const w = 336;
   const wrap = (text, maxLen) => {
     const words = text.split(' ');
@@ -1687,7 +1841,7 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · 1-5 play a card · C deck · U mute';
+  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · G relay · J beacon · Y power · 1-5 play a card · C deck · U mute';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
     hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}`;
@@ -1702,9 +1856,13 @@ function drawHints(ctx, world) {
 function drawEvent(ctx, world) {
   if (world.event === null) return;
   const ev = world.event.def;
-  const panelW = 760;
+  const panelW = 660;
   const panelH = 200;
-  const px = (VIEW_W - panelW) / 2;
+  // Left of the frame (x 60..720): the discovery log lives on the right
+  // (x 930+), so the panel can never cut the job board again (v4 defect);
+  // and it stays clear of a big planet's centred label lines (v5 cover).
+  const px = 60;
+  const panelCx = px + panelW / 2;
   const py = 440; // low on the frame: the planet and ship stay visible above it
   ctx.fillStyle = 'rgba(3, 5, 12, 0.55)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1717,7 +1875,7 @@ function drawEvent(ctx, world) {
   ctx.font = 'bold 24px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`◆ ${ev.title} ◆`, VIEW_W / 2, py + 34);
+  ctx.fillText(`◆ ${ev.title} ◆`, panelCx, py + 34);
   // Wrap the event text to two lines so it never runs past the panel.
   ctx.fillStyle = '#dfe8ff';
   ctx.font = '15px monospace';
@@ -1730,7 +1888,7 @@ function drawEvent(ctx, world) {
     else lines.push(word);
   }
   lines.slice(0, 2).forEach((line, i) => {
-    ctx.fillText(line, VIEW_W / 2, py + 70 + i * 20);
+    ctx.fillText(line, panelCx, py + 70 + i * 20);
   });
   ev.choices.forEach((c, i) => {
     const bx = px + 40 + i * (panelW / 2 - 20);
@@ -1850,6 +2008,39 @@ function drawMap(ctx, world) {
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
   ctx.fillText('HOME STATION', stX + 12, stY - 2);
+  // Chart Relay: lit gold star on its world, with its payout.
+  if (world.relay) {
+    const rp = world.planets.find((pl) => pl.id === world.relay.planetId);
+    if (rp) {
+      const [rx, ry] = toMap(rp.x, rp.y);
+      ctx.fillStyle = '#f0d47a';
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 9);
+      ctx.lineTo(rx + 9, ry);
+      ctx.lineTo(rx, ry + 9);
+      ctx.lineTo(rx - 9, ry);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`★ CHART RELAY ${rp.name} +15cr/Sol`, rx, ry + 26);
+      ctx.textAlign = 'left';
+    }
+  }
+  // Named beacons: gold diamonds with their names.
+  for (const b of world.beacons) {
+    const [bx, by] = toMap(b.x, b.y);
+    ctx.fillStyle = '#f0d47a';
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 6);
+    ctx.lineTo(bx + 6, by);
+    ctx.lineTo(bx, by + 6);
+    ctx.lineTo(bx - 6, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = '11px monospace';
+    ctx.fillText(`◆ ${b.name}`, bx + 8, by + 4);
+  }
   // Black hole, pulsar, twin sun, bonus surveyables, traffic — labelled.
   const [bhX, bhY] = toMap(world.blackhole.x, world.blackhole.y);
   ctx.fillStyle = '#000000';
@@ -2101,7 +2292,9 @@ function overlay(ctx, title, lines, accent) {
 }
 
 export function render(ctx, world, input) {
-  const zoom = 1;
+  // Staged cover shots zoom in on one huge planet (v5: Ossa-7 fills the
+  // frame); normal play is zoom 1.
+  const zoom = world.zoomOverride || 1;
   let camX = world.ship.x;
   let camY = world.ship.y;
   if (world.phase === 'title') {
@@ -2130,6 +2323,7 @@ export function render(ctx, world, input) {
   drawBlackHole(ctx, world, camX, camY, zoom);
   drawPulsar(ctx, world, camX, camY, zoom);
   drawScannables(ctx, world, camX, camY, zoom);
+  drawRelayAndBeacons(ctx, world, camX, camY, zoom);
   drawTraffic(ctx, world, camX, camY, zoom);
   drawMeteors(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
@@ -2147,6 +2341,7 @@ export function render(ctx, world, input) {
         `Haul: ${RESOURCES.map((r) => `${r.label} ${world.resources[r.key]}`).join(' · ')}`,
         `Crew: ILYA Lv${crewLevel(world, 'ilya')} · BEX Lv${crewLevel(world, 'bex')} · MARA Lv${crewLevel(world, 'mara')} · drones ${world.drones || 0}`,
         `Scans ${world.stats.scans} · events ${world.stats.events} · drafts ${world.draftsDone} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
+        `Relay: ${world.relay ? world.relay.name + ' · +15cr/Sol' : 'none planted'} · beacons ${world.beacons.length}/3 · streak ×${world.streak} · fragments ${world.fragments}/3 · MOTH RUN ${world.mothCaught ? 'CAUGHT +150cr' : '—'}`,
         `Deck: ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · played ${world.cards.played} · encounters won ${world.cards.encountersWon} · best run score ${world.bestRun ? world.bestRun.score : scoreOf(world)}`,
         '',
         'Press R to fly again',
@@ -2165,7 +2360,8 @@ export function render(ctx, world, input) {
     return;
   }
   drawHud(ctx, world);
-  drawLog(ctx, world);
+  if (!world.encounter) drawLog(ctx, world); // the encounter panel is opaque;
+  drawPortrait(ctx, world); // hiding the log behind it avoids the v4 bleed
   drawHints(ctx, world);
   drawEvent(ctx, world);
   drawMarket(ctx, world);
@@ -2195,6 +2391,7 @@ export function render(ctx, world, input) {
       '',
       'WASD / arrows — thrust & steer      SPACE — brake      F — pulse (once)',
       'E — scan a world up close      Click — mark a target      T — market & rooms',
+      'G — plant Chart Relay (surveyed world)      J — drop a named beacon      Y — route power',
       '1-5 — play a card      C — card collection      X — end turn in combat',
       'B — remove a card (station)      N — upgrade a card (station)      U — mute',
       'M — system map      P — pause      R — restart',

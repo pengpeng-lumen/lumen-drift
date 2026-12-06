@@ -18,6 +18,9 @@ export function createInput(canvas) {
     fleePressed: false, // 0 flees a card encounter
     mutePressed: false, // U toggles music + sound
     volumePressed: false, // V cycles the volume
+    relayPressed: false, // G plants the Chart Relay on a surveyed world
+    beaconPressed: false, // J drops a named beacon at the ship
+    routePressed: false, // Y cycles power routing ENGINE/SHIELD/SCANNER
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -48,6 +51,9 @@ export function createInput(canvas) {
     if (event.code === 'KeyN') input.upgradeCardPressed = true;
     if (event.code === 'KeyU') input.mutePressed = true;
     if (event.code === 'KeyV') input.volumePressed = true;
+    if (event.code === 'KeyG') input.relayPressed = true;
+    if (event.code === 'KeyJ') input.beaconPressed = true;
+    if (event.code === 'KeyY') input.routePressed = true;
     if (event.code === 'Digit0') input.fleePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
@@ -100,6 +106,9 @@ export function consumePresses(input) {
     flee: input.fleePressed,
     mute: input.mutePressed,
     volume: input.volumePressed,
+    relay: input.relayPressed,
+    beacon: input.beaconPressed,
+    route: input.routePressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -117,5 +126,8 @@ export function consumePresses(input) {
   input.fleePressed = false;
   input.mutePressed = false;
   input.volumePressed = false;
+  input.relayPressed = false;
+  input.beaconPressed = false;
+  input.routePressed = false;
   return pressed;
 }
