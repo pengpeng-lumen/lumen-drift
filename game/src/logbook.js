@@ -16,6 +16,11 @@ export const MEDALS = [
   { id: 'triangulator', name: 'TRIANGULATOR', desc: 'Place 3 beacons and triangulate' },
   { id: 'sun-diver', name: 'SUN DIVER', desc: 'Fly with heat over 80 and survive' },
   { id: 'veteran-crew', name: 'VETERAN CREW', desc: 'Crew levels total 6 or more' },
+  // v8 medals: the eat-to-grow rule, the bounties it pays, and the rescues.
+  { id: 'big-fish', name: 'BIG FISH', desc: 'Eat 5 ships' },
+  { id: 'leviathan', name: 'LEVIATHAN', desc: 'Grow to the LEVIATHAN tier' },
+  { id: 'bounty', name: 'BOUNTY', desc: 'Claim 3 patrol bounties' },
+  { id: 'rescuer', name: 'RESCUER', desc: 'Rescue 3 stranded pilots' },
 ];
 
 export function computeMedals(world) {
@@ -32,6 +37,10 @@ export function computeMedals(world) {
     triangulator: world.triangulated === true,
     'sun-diver': (world.maxHeat ?? 0) >= 80,
     'veteran-crew': Object.values(world.crew || {}).reduce((s, c) => s + Math.min(3, Math.floor((c.xp || 0) / 3)), 0) >= 6,
+    'big-fish': (world.eaten ?? 0) >= 5,
+    leviathan: (world.sizeTier ?? 0) >= 4,
+    bounty: (world.bounties ?? 0) >= 3,
+    rescuer: (world.rescues ?? 0) >= 3,
   };
   return MEDALS.map((m) => ({ ...m, done: !!done[m.id] }));
 }

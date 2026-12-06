@@ -6,11 +6,11 @@
 // Best-run record is kept in localStorage (title screen shows it); each run
 // is a fresh deck + map, and the record persists between runs.
 
-import { VIEW_H, VIEW_W } from './config.js';
+import { VIEW_H, VIEW_W, SHIP_PART_SLOTS } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery, toggleCustom, chooseCustomSlot, chooseCustomOption, buyEscapePod, mineAsteroid, nearTrader, openBlackMarket, chooseBlackMarket } from './world.js';
 import { setDifficulty } from './difficulty.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
@@ -171,7 +171,12 @@ function frame(now) {
     toggleCardsView(world);
     playClick();
   }
-  if (pressed.market && world.phase === 'playing') toggleMarket(world);
+  // v8: T opens the black market when the trader is close, else the station market.
+  if (pressed.market && world.phase === 'playing') {
+    if (world.blackMarket !== null) world.blackMarket = null;
+    else if (nearTrader(world)) { if (openBlackMarket(world)) playClick(); }
+    else toggleMarket(world);
+  }
   if (pressed.pulse && world.phase === 'playing') {
     if (firePulse(world)) playDiscovery();
   }
@@ -207,8 +212,30 @@ function frame(now) {
   if (pressed.livery && world.phase === 'playing') {
     if (cycleLivery(world)) playClick();
   }
-  // Encounter controls first (they own keys 1-5, X and 0 while open).
-  if (world.encounter !== null) {
+  // v8 shipyard: S opens it at the station; X drills the nearest asteroid.
+  if (pressed.shipyard && world.phase === 'playing') {
+    if (toggleCustom(world)) playClick();
+  }
+  if (pressed.endTurn && world.encounter === null && world.phase === 'playing'
+    && world.customOpen === false && world.blackMarket === null) {
+    if (mineAsteroid(world)) playDiscovery();
+  }
+  // v8 panels own the number keys while open: shipyard 1-3 picks a part in
+  // the current slot, 4 moves to the next slot, 5 buys the escape pod;
+  // black market 1-2 buys, 3 leaves.
+  if (world.customOpen) {
+    if (pressed.choice !== null && pressed.choice < 3) {
+      if (chooseCustomOption(world, pressed.choice)) playDiscovery();
+    } else if (pressed.upgrade === 3) {
+      if (chooseCustomSlot(world, (world.customSlot + 1) % SHIP_PART_SLOTS.length)) playClick();
+    } else if (pressed.upgrade === 4) {
+      if (buyEscapePod(world)) playDiscovery();
+    }
+  } else if (world.blackMarket !== null) {
+    if (pressed.choice !== null) {
+      if (chooseBlackMarket(world, pressed.choice)) playDiscovery();
+    }
+  } else if (world.encounter !== null) {
     if (pressed.choice !== null && pressed.choice < 5) {
       if (playCard(world, pressed.choice)) playCardSound();
     } else if (pressed.endTurn) {

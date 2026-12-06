@@ -23,13 +23,18 @@ import {
   ECHO_SHARDS_NEEDED, FLARE_SHIELD_RANGE, LIVERIES, PULSAR,
   REFINERY_RECIPES, RELAY_TRICKLE, RESOURCES, SCAN_RANGE_PAD, SUN_RADIUS,
   TECH_NODES, UPGRADES, VIEW_H, VIEW_W, formatTime,
+  // v8: eat-to-grow, shipyard, warp gates, trader, black market.
+  SIZE_TIERS, WARP_GATES, TRADER, SHIP_PARTS, SHIP_PART_SLOTS, ESCAPE_POD_COST,
+  BLACK_MARKET_CARD_COST, BLACK_MARKET_ALLOY_COST, RESCUE_REWARD,
 } from './config.js';
+import { shipScale, sizeTierName, preyDef, preyRadius, canEat } from './prey.js';
+import { customLine, partOptions, partById } from './custom.js';
 import { CARDS, RARITY_COLOR, cardById } from './cards.js';
 import {
   crewLevel, crewMood, distance, endingRank, fuelMax, hullMax, liveryOf, marketPrice, moodCause,
   nearStation, nearestPlanet, objectiveLine, roomLevel, scoreOf, solOf,
 } from './world.js';
-import { diffDeadlineSols, difficultyLine } from './difficulty.js';
+import { diffDeadlineSols, difficultyDef, difficultyLine } from './difficulty.js';
 import { dailyLine } from './daily.js';
 import { colonyLine } from './colony.js';
 import { refineryLine } from './refinery.js';
@@ -1152,6 +1157,41 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
       ctx.stroke();
     }
   }
+  // v8 shipyard wings: DELTA are wide triangles, SWEPT sweep back,
+  // TWIN are twin booms with tip pods. Drawn behind the hull.
+  const wings = world?.custom?.wings || 'delta';
+  ctx.fillStyle = '#aeb8cc';
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 1.2;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    if (wings === 'swept') {
+      ctx.moveTo(2 * z, s * 8 * z);
+      ctx.lineTo(-16 * z, s * 20 * z);
+      ctx.lineTo(-20 * z, s * 20 * z);
+      ctx.lineTo(-8 * z, s * 8 * z);
+    } else if (wings === 'twin') {
+      ctx.moveTo(-2 * z, s * 8 * z);
+      ctx.lineTo(-22 * z, s * 9 * z);
+      ctx.lineTo(-22 * z, s * 13 * z);
+      ctx.lineTo(-2 * z, s * 10 * z);
+    } else { // delta
+      ctx.moveTo(10 * z, s * 8 * z);
+      ctx.lineTo(-14 * z, s * 22 * z);
+      ctx.lineTo(-18 * z, s * 22 * z);
+      ctx.lineTo(-2 * z, s * 8 * z);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    if (wings === 'twin') {
+      ctx.fillStyle = '#dfe8ff';
+      ctx.beginPath();
+      ctx.arc(-22 * z, s * 11 * z, 2.4 * z, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#aeb8cc';
+    }
+  }
   // Main hull: metallic gradient, light from above.
   const hg = ctx.createLinearGradient(0, -12 * z, 0, 12 * z);
   hg.addColorStop(0, '#f8fafc');
@@ -1195,6 +1235,15 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
     ctx.arc(rx * z, ry * z, 0.8 * z, 0, Math.PI * 2);
     ctx.fill();
   }
+  // v8 armored plate: extra gold-rimmed plates bolted over the mid-hull.
+  if (world?.custom?.hull === 'armored') {
+    ctx.strokeStyle = 'rgba(240, 212, 122, 0.9)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-8 * z, -7 * z, 12 * z, 14 * z);
+    ctx.strokeStyle = 'rgba(240, 212, 122, 0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(4 * z, -6 * z, 9 * z, 12 * z);
+  }
   // v7 weathering: faint scorch streaks aft of the canopy, dust wear along
   // the belly, and a patched plate over the mid-hull.
   ctx.fillStyle = 'rgba(40, 30, 20, 0.28)';
@@ -1231,6 +1280,42 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('SS LUMEN', 12 * z, 5.2 * z);
+  }
+  // v8 decal, painted on the hull: STAR / COMET / CHART EYE.
+  const decal = world?.custom?.decal || 'star';
+  ctx.fillStyle = '#f0d47a';
+  ctx.strokeStyle = 'rgba(20, 26, 40, 0.7)';
+  ctx.lineWidth = 0.8;
+  if (decal === 'comet') {
+    ctx.beginPath();
+    ctx.arc(-10 * z, 0, 2.2 * z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f0d47a';
+    ctx.beginPath();
+    ctx.moveTo(-12 * z, 0);
+    ctx.lineTo(-19 * z, -2.5 * z);
+    ctx.moveTo(-12 * z, 0);
+    ctx.lineTo(-19 * z, 2.5 * z);
+    ctx.stroke();
+  } else if (decal === 'eye') {
+    ctx.beginPath();
+    ctx.ellipse(-10 * z, 0, 3.2 * z, 2 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a2236';
+    ctx.beginPath();
+    ctx.arc(-10 * z, 0, 1.1 * z, 0, Math.PI * 2);
+    ctx.fill();
+  } else { // star
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = (i % 2 === 0 ? 3.4 : 1.5) * z;
+      const px = -10 * z + Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
   }
   // Canopy: dark glass in the livery tint, with a bright reflection slash
   // and a metal frame.
@@ -1279,6 +1364,10 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
   ctx.arc(-20 * z, -14 * z, 1.8 * z, 0, Math.PI * 2);
   ctx.fill();
   // Engine nozzles: three dark bells with hot cores, scorched around the rims.
+  // v8: the core colour follows the fitted drive — ion blue, plasma violet,
+  // fusion gold — so the shipyard choice is visible in every screenshot.
+  const engine = world?.custom?.engine || 'ion';
+  const coreColor = engine === 'plasma' ? '#c48cff' : engine === 'fusion' ? '#ffd94d' : '#7fd4ff';
   for (const ny of [-6, 0, 6]) {
     ctx.fillStyle = 'rgba(30, 22, 16, 0.5)';
     ctx.beginPath();
@@ -1286,7 +1375,7 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
     ctx.fill();
     ctx.fillStyle = '#2a3248';
     ctx.fillRect(-20 * z, ny * z - 2.2 * z, 5 * z, 4.4 * z);
-    ctx.fillStyle = thrusting ? '#ffb347' : '#5d4a3a';
+    ctx.fillStyle = thrusting ? coreColor : '#5d4a3a';
     ctx.beginPath();
     ctx.arc(-20 * z, ny * z, 1.8 * z, 0, Math.PI * 2);
     ctx.fill();
@@ -1328,13 +1417,15 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
     speedLines(ctx, sx, sy, trailAngle, 30, 3, 'rgba(255, 255, 255, 0.25)', 1.5);
   }
   const thrusting = input.thrust && ship.fuel > 0 && world.phase === 'playing';
-  drawDetailedShip(ctx, sx, sy, ship.angle, zoom, world, thrusting);
+  // v8: the ship visibly grows as it eats — drawDetailedShip takes the
+  // growth scale, so the tier is readable in every screenshot.
+  drawDetailedShip(ctx, sx, sy, ship.angle, zoom * shipScale(world), world, thrusting);
   // Gold YOU marker ring: this ship is unmistakably the player's.
   ctx.strokeStyle = 'rgba(240, 212, 122, 0.85)';
   ctx.lineWidth = 2;
   ctx.setLineDash([5, 5]);
   ctx.beginPath();
-  ctx.arc(sx, sy, 34 * zoom, 0, Math.PI * 2);
+  ctx.arc(sx, sy, 34 * zoom * shipScale(world), 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
   // Lantern Bees: small escort drones in formation (WEDGE / RING / LINE).
@@ -2480,10 +2571,11 @@ function drawHud(ctx, world) {
 
   // Row 4: the v5 systems strip — streak, fragments, power route, relay,
   // beacons, and the moth-run state, all in one glance.
+  // v8: the growth rule lives here too — size tier, ships eaten, bounties.
   ctx.font = 'bold 12px monospace';
   ctx.fillStyle = '#f0d47a';
   ctx.fillText(
-    `STREAK ×${world.streak}   FRAG ${world.fragments}/3   PWR ${world.powerRoute} (Y)   RELAY ${world.relay ? '★ ' + world.relay.name + ' +15cr/Sol' : '— (G to plant)'}   BEACONS ${world.beacons.length}/3 (J)   ${world.mothCaught ? '☄ MOTH RUN CAUGHT +150cr' : world.mothRun !== null ? '☄ MOTH RUN LIVE' : '☄ MOTH RUN —'}`,
+    `STREAK ×${world.streak}   FRAG ${world.fragments}/3   PWR ${world.powerRoute} (Y)   RELAY ${world.relay ? '★ ' + world.relay.name + ' +15cr/Sol' : '— (G to plant)'}   BEACONS ${world.beacons.length}/3 (J)   ${world.mothCaught ? '☄ MOTH RUN CAUGHT +150cr' : world.mothRun !== null ? '☄ MOTH RUN LIVE' : '☄ MOTH RUN —'}   SIZE ${sizeTierName(world)} · EATEN ${world.eaten} · BOUNTY ${world.bounties}`,
     14, 110,
   );
 
@@ -2500,7 +2592,7 @@ function drawHud(ctx, world) {
   ctx.fillText(guildText, r5x, 132);
   r5x += ctx.measureText(guildText).width + 24;
   ctx.fillStyle = '#e8eeff';
-  const r5mid = `TECH ${(world.techOwned || []).length}/6 · ${blueprintLine(world)} · DRONES ${world.droneFormation} ×${world.drones || 0} · MEDALS ${medalCount(world)}/12`;
+  const r5mid = `TECH ${(world.techOwned || []).length}/6 · ${blueprintLine(world)} · DRONES ${world.droneFormation} ×${world.drones || 0} · MEDALS ${medalCount(world)}/16`;
   ctx.fillText(r5mid, r5x, 132);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffb347';
@@ -2510,6 +2602,7 @@ function drawHud(ctx, world) {
 
   // Row 6 (v7): oxygen + heat gauges as text, difficulty, livery, the
   // daily contract and the clue web — the new systems at a glance.
+  // v8: mining, warp jumps, rescues and Pip ride along.
   ctx.font = 'bold 11px monospace';
   const o2Color = (world.oxygen ?? 100) < 25 ? '#ff6b5e' : '#7fd4ff';
   const heatColor = (world.heat ?? 0) > 80 ? '#ff6b5e' : (world.heat ?? 0) > 50 ? '#ffb347' : '#ff9a70';
@@ -2523,7 +2616,10 @@ function drawHud(ctx, world) {
   ctx.fillText(r6heat, r6x, 152);
   r6x += ctx.measureText(r6heat).width + 20;
   ctx.fillStyle = '#c8d4ff';
-  const r6mid = `${difficultyLine(world)} · LIVERY ${liveryOf(world).name} (K) · ${dailyLine(world)} · CLUES ${cluesSolved}/9${world.triangulated ? ' · TRIANGULATED ✓' : ''}`;
+  // v8: compact row 6 — the full difficulty/livery/daily words plus the new
+  // stats run under the log panel (x 930), so the difficulty is bare, the
+  // livery is one word, the daily is short, and the v8 tail is abbreviated.
+  const r6mid = `${difficultyDef(world).name} · ${difficultyDef(world).sols} SOLS · ${liveryOf(world).name.split(' ')[0]} (K) · DAILY ${world.daily.done ? '✓ DONE' : world.daily.targetName} +${world.daily.reward}cr · CLUES ${cluesSolved}/9${world.triangulated ? ' · TRIANGULATED ✓' : ''} · MINE ${world.mined} · WARP ${world.gatesUsed} · RESC ${world.rescues} · PIP ${world.pet?.level ?? 1}`;
   ctx.fillText(r6mid, r6x, 152);
   ctx.textAlign = 'left';
 
@@ -2597,7 +2693,7 @@ function drawHud(ctx, world) {
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('STATION UPGRADES — press 1-7:  T = market & rooms', 26, y + 12);
+    ctx.fillText('STATION UPGRADES — press 1-7:  T = market & rooms · S = shipyard', 26, y + 12);
     ctx.font = '12px monospace';
     ctx.fillStyle = '#dfe8ff';
     const offers = UPGRADES.map((u, i) => {
@@ -2686,14 +2782,14 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD thrust · SPACE brake · E scan · M map · T market · F pulse · G relay · J beacon · Y power · 1-5 card · C deck · H help · I tech · L log · O drones · Q refinery · Z salvage';
+  let hint = 'WASD thrust · SPACE · E scan · M map · T market · G relay · J beacon · Y power · 1-5 card · H help · I tech · L log · O drones · Q refine · Z salvage · S shipyard · X drill';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
-    hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}`;
+    hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}${world.prey?.length ? ' · a ship is near — ram it to eat it' : ''}`;
   } else if (world.scan !== null) {
     hint = 'Hold position — scan in progress…';
   } else if (nearStation(world)) {
-    hint = 'Docked at home station — refuelling + repairs · press 1-7 for upgrades · T for market & rooms';
+    hint = 'Docked at home station — refuelling + repairs · press 1-7 for upgrades · T for market & rooms · S for shipyard';
   }
   ctx.fillText(hint, 14, VIEW_H - 14);
 }
@@ -2956,6 +3052,41 @@ function drawMap(ctx, world) {
     ctx.closePath();
     ctx.fill();
   }
+  // v8 markers: warp gates, prey ships, rescue pod, the trader, Pip.
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'left';
+  for (const g of WARP_GATES) {
+    const [gx, gy] = toMap(g.x, g.y);
+    ctx.strokeStyle = '#9be8ff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#9be8ff';
+    ctx.fillText(`WARP ${g.name}`, gx + 10, gy + 4);
+  }
+  for (const prey of world.prey || []) {
+    const [px2, py2] = toMap(prey.x, prey.y);
+    ctx.fillStyle = prey.kind === 'patrol' ? '#ff6b5e' : '#f0d47a';
+    ctx.beginPath();
+    ctx.moveTo(px2 + 5, py2);
+    ctx.lineTo(px2 - 4, py2 + 3);
+    ctx.lineTo(px2 - 4, py2 - 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillText(prey.name, px2 + 8, py2 + 4);
+  }
+  if (world.rescuePod) {
+    const [rx2, ry2] = toMap(world.rescuePod.x, world.rescuePod.y);
+    ctx.fillStyle = '#8fe8dd';
+    ctx.fillText('SOS RESCUE POD', rx2 + 8, ry2 + 4);
+  }
+  const [trX, trY] = toMap(world.trader.x, world.trader.y);
+  ctx.fillStyle = '#ffd94d';
+  ctx.fillText('◆ THE GILDED MOTH (black market)', trX + 8, trY + 4);
+  const [pipX, pipY] = toMap(world.pet.x, world.pet.y);
+  ctx.fillStyle = '#9be8ff';
+  ctx.fillText(`PIP Lv${world.pet.level}`, pipX + 6, pipY - 6);
   // Return circle: how far you can still fly home on current fuel.
   const returnR = (world.ship.fuel / 100) * 1400 * scale;
   ctx.strokeStyle = 'rgba(143, 232, 221, 0.45)';
@@ -3126,7 +3257,7 @@ function overlay(ctx, title, lines, accent) {
     return out;
   };
   const wrapped = lines.flatMap((line) => (line === '' ? [''] : wrapLine(line)));
-  const panelH = 150 + wrapped.length * 28;
+  const panelH = 140 + wrapped.length * 26;
   ctx.fillStyle = 'rgba(5, 8, 18, 0.85)';
   roundRect(ctx, panelX, 165, panelW, panelH, 12);
   ctx.fill();
@@ -3145,7 +3276,7 @@ function overlay(ctx, title, lines, accent) {
   ctx.fillStyle = '#dfe8ff';
   ctx.font = '16px monospace';
   wrapped.forEach((line, i) => {
-    ctx.fillText(line, panelCx, 280 + i * 28);
+    ctx.fillText(line, panelCx, 272 + i * 26);
   });
 }
 
@@ -3288,15 +3419,22 @@ function drawHelpScreen(ctx, world) {
     'Y — route power (ENGINE / SHIELD / SCANNER)      O — drone formation',
     'Q — refine at the station      Z — salvage a wreck      I — tech tree',
     'L — captain’s logbook & medals      C — card collection',
-    '1-5 — play a card      X — end turn in combat      0 — flee a fight',
+    '1-5 — play a card      X — end turn in combat / drill an asteroid      0 — flee a fight',
     'B — remove a card (station)      N — upgrade a card (station)',
     'K — repaint the ship (livery)      1-3 — difficulty, on the title',
     '1-7 — station upgrades / sell in the market      U — mute      V — volume',
+    'S — shipyard at the station (parts & escape pod)',
     '',
-    'SYSTEMS — cards & drafts, crew & rooms, market & Guild standing,',
-    'refinery, tech tree, blueprints, anomalies, colonies, beacons,',
-    'MOTH RUN, difficulty, daily contract, liveries, oxygen & heat,',
-    'triangulation, and 12 medals to earn.',
+    'EAT TO GROW — ram a smaller ship to absorb it: +credits, +resources, and the SS Lumen grows.',
+    'DART → SKIFF → FRIGATE → CRUISER → LEVIATHAN. Patrols fight back until you outgrow them.',
+    'Eating costs 2 fuel. Warp gates jump you across the system (3 fuel). Rescue pods pay 30 cr.',
+    'PIP, your pet drone, scoops metal. The Gilded Moth sells cards and alloy — hail it with T.',
+    'Each world has its own weather: STORM scans 1.25× slower, DUST 1.1×.',
+    '',
+    'SYSTEMS — cards & drafts, crew & rooms, market & Guild standing, refinery,',
+    'tech tree, blueprints, anomalies, colonies, beacons, MOTH RUN, difficulty,',
+    'daily contract, liveries, oxygen & heat, triangulation, shipyard, warp gates,',
+    'rescues, Pip, black market, and 16 medals to earn.',
     '',
     'OXYGEN drains in flight, refills docked — at 0 the hull bleeds.',
     'HEAT rises near the sun, vents docked — past 92 the hull cooks.',
@@ -3305,8 +3443,8 @@ function drawHelpScreen(ctx, world) {
     'Press H / Esc or click BACK below to return to the title',
   ];
   ctx.fillStyle = '#dfe8ff';
-  ctx.font = '15px monospace';
-  lines.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, py + 78 + i * 20));
+  ctx.font = '14px monospace';
+  lines.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, py + 78 + i * 17));
   // BACK button (rect must match HELP_BACK in main.js): the tutorial
   // closes ONLY via this button, H, or Esc — a stray tap on the tutorial
   // no longer closes it, and the tap that opened it can never close it.
@@ -3520,6 +3658,250 @@ function drawAnomalyPanel(ctx, world) {
   });
 }
 
+// --- v8: eat-to-grow, warp gates, rescue pods, the trader, Pip, panels ---
+function drawPrey(ctx, world, camX, camY, zoom) {
+  for (const prey of world.prey || []) {
+    const sx = (prey.x - camX) * zoom + VIEW_W / 2;
+    const sy = (prey.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -60 || sx > VIEW_W + 60 || sy < -60 || sy > VIEW_H + 60) continue;
+    const def = preyDef(prey.kind);
+    const edible = canEat(world, prey);
+    const color = def.hostile ? '#ff6b5e' : def.kind === 'freighter' ? '#e8c88a' : '#c8d4ff';
+    const r = preyRadius(prey) * zoom;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(prey.angle);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(-r * 0.7, r * 0.6);
+    ctx.lineTo(-r * 0.4, 0);
+    ctx.lineTo(-r * 0.7, -r * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(12, 14, 24, 0.85)';
+    ctx.beginPath();
+    ctx.arc(r * 0.3, 0, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // Marker ring: green when edible, red when it will fight back, amber when too big.
+    ctx.strokeStyle = edible ? 'rgba(143, 232, 221, 0.9)' : def.hostile ? 'rgba(255, 107, 94, 0.9)' : 'rgba(240, 212, 122, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const label = edible ? `${def.name} · EAT` : def.hostile ? `${def.name} · TOO BIG — FIGHTS BACK` : `${def.name} · TOO BIG`;
+    ctx.fillStyle = edible ? '#8fe8dd' : def.hostile ? '#ff6b5e' : '#f0d47a';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, sx, sy - r - 12);
+  }
+}
+
+function drawWarpGates(ctx, world, camX, camY, zoom) {
+  for (const gate of WARP_GATES) {
+    const sx = (gate.x - camX) * zoom + VIEW_W / 2;
+    const sy = (gate.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -120 || sx > VIEW_W + 120 || sy < -120 || sy > VIEW_H + 120) continue;
+    const pulse = 0.6 + 0.4 * Math.sin(world.time * 3);
+    ctx.strokeStyle = `rgba(155, 232, 255, ${0.5 + 0.4 * pulse})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 6]);
+    ctx.lineDashOffset = -world.time * 30;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 52 * zoom, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(155, 232, 255, ${0.12 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 52 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9be8ff';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`WARP ${gate.name}`, sx, sy - 62 * zoom);
+    ctx.fillStyle = 'rgba(155, 232, 255, 0.8)';
+    ctx.font = '10px monospace';
+    ctx.fillText('fly through to jump', sx, sy + 74 * zoom);
+  }
+}
+
+function drawRescuePod(ctx, world, camX, camY, zoom) {
+  const pod = world.rescuePod;
+  if (!pod) return;
+  const sx = (pod.x - camX) * zoom + VIEW_W / 2;
+  const sy = (pod.y - camY) * zoom + VIEW_H / 2;
+  const blink = 0.5 + 0.5 * Math.sin(world.time * 6);
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = '#8fe8dd';
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(-8 * zoom, -8 * zoom, 16 * zoom, 16 * zoom);
+  ctx.strokeRect(-8 * zoom, -8 * zoom, 16 * zoom, 16 * zoom);
+  ctx.restore();
+  ctx.fillStyle = `rgba(143, 232, 221, ${0.5 + 0.5 * blink})`;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('SOS · RESCUE POD', sx, sy - 20);
+}
+
+function drawTrader(ctx, world, camX, camY, zoom) {
+  const t = world.trader;
+  const sx = (t.x - camX) * zoom + VIEW_W / 2;
+  const sy = (t.y - camY) * zoom + VIEW_H / 2;
+  if (sx < -120 || sx > VIEW_W + 120 || sy < -120 || sy > VIEW_H + 120) return;
+  const a = Math.atan2(world.ship.y - t.y, world.ship.x - t.x);
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(a);
+  ctx.fillStyle = '#e8c88a';
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(30 * zoom, 0);
+  ctx.lineTo(-20 * zoom, 16 * zoom);
+  ctx.lineTo(-12 * zoom, 0);
+  ctx.lineTo(-20 * zoom, -16 * zoom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffd94d';
+  ctx.beginPath();
+  ctx.arc(8 * zoom, 0, 4 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#ffd94d';
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('THE GILDED MOTH — BLACK MARKET', sx, sy - 40 * zoom);
+  if (world.traderNear) {
+    ctx.fillStyle = '#f0d47a';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('press T to trade', sx, sy + 48 * zoom);
+  }
+}
+
+function drawPet(ctx, world, camX, camY, zoom) {
+  const pet = world.pet;
+  if (!pet) return;
+  const sx = (pet.x - camX) * zoom + VIEW_W / 2;
+  const sy = (pet.y - camY) * zoom + VIEW_H / 2;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.fillStyle = '#9be8ff';
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, 7 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0a1220';
+  ctx.beginPath();
+  ctx.arc(2.5 * zoom, 0, 2.2 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#9be8ff';
+  ctx.beginPath();
+  ctx.moveTo(0, -7 * zoom);
+  ctx.lineTo(0, -12 * zoom);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#9be8ff';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`PIP Lv${pet.level}`, sx, sy - 16);
+}
+
+function drawCustomPanel(ctx, world) {
+  if (!world.customOpen) return;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.82)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const x = 290, y = 60, w = 700, h = 600;
+  ctx.fillStyle = 'rgba(10, 14, 28, 0.96)';
+  ctx.strokeStyle = '#f0d47a';
+  ctx.lineWidth = 2;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('SHIPYARD — SS LUMEN', x + w / 2, y + 32);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '13px monospace';
+  ctx.fillText(`Credits ◆ ${world.credits} · ${customLine(world)}`, x + w / 2, y + 56);
+  // Ship preview, wearing the fitted parts.
+  drawDetailedShip(ctx, x + w / 2, y + 150, -0.3, 2.0, world, false);
+  ctx.fillStyle = '#e8eeff';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText(`SIZE ${sizeTierName(world)} · EATEN ${world.eaten}${world.escapePod ? ' · ESCAPE POD FITTED' : world.escapePodUsed ? ' · ESCAPE POD USED' : ''}`, x + w / 2, y + 218);
+  // Four slots, three options each; the current slot is highlighted.
+  let rowY = y + 248;
+  SHIP_PART_SLOTS.forEach((slot, si) => {
+    const label = slot.toUpperCase();
+    const cur = world.customSlot === si;
+    ctx.fillStyle = cur ? '#f0d47a' : '#c8d4ff';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${cur ? '▶ ' : '  '}${label}`, x + 24, rowY);
+    partOptions(slot).forEach((opt, oi) => {
+      const owned = (world.customOwned[slot] || []).includes(opt.id);
+      const fitted = world.custom[slot] === opt.id;
+      const ox = x + 150 + oi * 180;
+      ctx.fillStyle = fitted ? '#8fe8dd' : owned ? '#e8eeff' : '#9aa4bd';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`[${oi + 1}] ${opt.name}`, ox, rowY);
+      ctx.fillStyle = '#9aa4bd';
+      ctx.font = '11px monospace';
+      ctx.fillText(fitted ? 'FITTED' : owned ? 'OWNED' : `${opt.cost} cr`, ox, rowY + 16);
+      ctx.fillStyle = '#c8d4ff';
+      ctx.fillText(opt.desc, ox, rowY + 32);
+    });
+    rowY += 52;
+  });
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 13px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`[5] ESCAPE POD — ${ESCAPE_POD_COST} cr · one hull save, fires automatically`, x + 24, rowY + 6);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '12px monospace';
+  ctx.fillText('1-3 choose a part in this slot · 4 next slot · 5 escape pod · S close', x + 24, rowY + 30);
+  ctx.fillText('Parts are real: armored +25 hull max · sleek/plasma +thrust · fusion −15% fuel · twin +turn', x + 24, rowY + 50);
+}
+
+function drawBlackMarketPanel(ctx, world) {
+  if (world.blackMarket === null) return;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.82)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const x = 390, y = 200, w = 500, h = 300;
+  ctx.fillStyle = 'rgba(10, 14, 28, 0.96)';
+  ctx.strokeStyle = '#ffd94d';
+  ctx.lineWidth = 2;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = '#ffd94d';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('BLACK MARKET — THE GILDED MOTH', x + w / 2, y + 36);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '13px monospace';
+  ctx.fillText('No questions. No receipts. Credits ◆ ' + world.credits, x + w / 2, y + 62);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#e8eeff';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText(`[1] RARE CARD — ${BLACK_MARKET_CARD_COST} cr · a random card joins your deck`, x + 24, y + 110);
+  ctx.fillText(`[2] +10 ALLOY — ${BLACK_MARKET_ALLOY_COST} cr · refinery-grade, no questions asked`, x + 24, y + 150);
+  ctx.fillText('[3] Leave — the Moth sails on', x + 24, y + 190);
+  ctx.fillStyle = '#9aa4bd';
+  ctx.font = '12px monospace';
+  ctx.fillText('The trader circles the system at radius 1500. Hail it with T when close.', x + 24, y + 240);
+}
+
 export function render(ctx, world, input) {
   // v7: the canvas backing store is 2x (2560x1440) — draw everything in
   // 1280x720 coordinates scaled 2x, so lines and text render finer.
@@ -3559,7 +3941,12 @@ export function render(ctx, world, input) {
   drawWrecks(ctx, world, camX, camY, zoom);
   drawTraffic(ctx, world, camX, camY, zoom);
   drawMeteors(ctx, world, camX, camY, zoom);
+  drawWarpGates(ctx, world, camX, camY, zoom);
+  drawPrey(ctx, world, camX, camY, zoom);
+  drawRescuePod(ctx, world, camX, camY, zoom);
+  drawTrader(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
+  drawPet(ctx, world, camX, camY, zoom);
 
   if (world.phase === 'map') {
     drawMap(ctx, world);
@@ -3577,7 +3964,7 @@ export function render(ctx, world, input) {
         `Scans ${world.stats.scans} · events ${world.stats.events} · drafts ${world.draftsDone} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
         `Relay: ${world.relay ? world.relay.name + ' · +15cr/Sol' : 'none planted'} · beacons ${world.beacons.length}/3 · streak ×${world.streak} · fragments ${world.fragments}/3 · MOTH RUN ${world.mothCaught ? 'CAUGHT +150cr' : '—'}`,
         `Deck: ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · played ${world.cards.played} · encounters won ${world.cards.encountersWon} · best run score ${world.bestRun ? world.bestRun.score : scoreOf(world)}`,
-        '',
+        `Grew to ${sizeTierName(world)} · ate ${world.eaten} · bounties ${world.bounties} · rescues ${world.rescues} · warps ${world.gatesUsed}`,
         'Press R to fly again',
       ], '#f0d47a');
     } else {
@@ -3601,7 +3988,8 @@ export function render(ctx, world, input) {
     // Modal panels dim the whole screen: hide the log behind them (the
     // encounter already did this) so its text cannot bleed through.
     const modalOpen = world.encounter !== null || world.event !== null || world.draft !== null
-      || world.anomaly !== null || world.marketOpen || world.techOpen || world.logbookOpen || world.cardsOpen;
+      || world.anomaly !== null || world.marketOpen || world.techOpen || world.logbookOpen || world.cardsOpen
+      || world.customOpen || world.blackMarket !== null;
     if (!modalOpen) drawLog(ctx, world); // the encounter panel is opaque;
     // v7: the portrait hides behind modals too — it used to peek out from
     // behind the logbook panel's left edge.
@@ -3616,6 +4004,8 @@ export function render(ctx, world, input) {
     drawMarket(ctx, world);
     drawTechPanel(ctx, world);
     drawLogbookPanel(ctx, world);
+    drawCustomPanel(ctx, world);
+    drawBlackMarketPanel(ctx, world);
     drawEncounter(ctx, world);
     drawCardsView(ctx, world);
     drawHand(ctx, world);

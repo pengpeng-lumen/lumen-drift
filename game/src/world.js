@@ -27,7 +27,17 @@ import {
   SHIP_DRAG, SHIP_MAX_SPEED, SHIP_RADIUS, SHIP_THRUST, SHIP_TURN,
   STATION_DOCK_RANGE, STATION_ORBIT, SUN_RADIUS, UPGRADES, UPGRADE_MAX_LEVEL,
   formatTime, formatYield, yieldTotal,
+  // v8: eat-to-grow, shipyard, warp gates, rescue pods, pet, black market.
+  SIZE_TIERS, PREY_TYPES, PREY_MAX, PREY_SPAWN_EVERY,
+  EAT_FUEL_COST, EAT_HULL_GAIN, TIER_UP_BONUS, PATROL_FIGHTBACK_DAMAGE,
+  SHIP_PARTS, SHIP_PART_SLOTS, ESCAPE_POD_COST,
+  WARP_GATES, WARP_RADIUS, WARP_FUEL_COST, WARP_COOLDOWN,
+  RESCUE_REWARD, RESCUE_FIRST_AT, RESCUE_RESPAWN, RESCUE_POD_LIFE,
+  PET_NAME, PET_SCOOP_EVERY, TRADER, TRADER_RANGE,
+  BLACK_MARKET_CARD_COST, BLACK_MARKET_ALLOY_COST,
 } from './config.js';
+import { shipScale, shipSizeValue, shipRadius, sizeTierName, weatherOf, weatherScanMult, preyDef, preyRadius, canEat, preyTooBig } from './prey.js';
+import { customHullBonus, customThrustMult, customFuelMult, customTurnMult, partsOwnedCount, partById, partOptions } from './custom.js';
 import { mulberry32, range } from './random.js';
 import {
   CARDS, STARTING_DECK, UNLOCKS, cardById, collectionCounts,
@@ -52,7 +62,8 @@ export function fuelMax(world) {
 }
 export function hullMax(world) {
   return HULL_MAX + 25 * (world.upgrades.hull || 0) + 15 * (world.mods?.hull || 0)
-    + ((world.blueprints || []).includes('reinforced-hull') ? 20 : 0);
+    + ((world.blueprints || []).includes('reinforced-hull') ? 20 : 0)
+    + customHullBonus(world) + 10 * (world.sizeTier ?? 0); // v8: armored plate + growth
 }
 export function scanTime(world) {
   let t = SCAN_TIME * Math.pow(0.8, world.upgrades.scanner || 0)
@@ -61,12 +72,14 @@ export function scanTime(world) {
     * techScanMult(world);
   if (roomDoubled(world, 'lab', 'ilya')) t *= 0.9;
   if (world.powerRoute === 'SCANNER') t *= 0.85; // power routed to the scanner
+  if (world.scan?.planet) t *= weatherScanMult(world.scan.planet); // v8: storm/dust skies scan slower
   return t;
 }
 export function thrustPower(world) {
   let p = SHIP_THRUST * (1 + 0.15 * (world.upgrades.engine || 0))
     * (1 + 0.1 * (world.mods?.thrust || 0))
-    * techThrustMult(world);
+    * techThrustMult(world)
+    * customThrustMult(world); // v8: sleek frame / swept wings / plasma drive
   if (roomDoubled(world, 'workshop', 'bex')) p *= 1.15;
   if (world.powerRoute === 'ENGINE') p *= 1.12; // power routed to the engines
   return p;
@@ -145,6 +158,11 @@ export function scoreOf(world) {
     + (world.guildRep ?? 0) + medalCount(world) * 50
     + (world.beacons?.length ?? 0) * 50
     + (world.mothCaught ? 150 : 0) + (world.streak ?? 0) * 5
+    + (world.eaten ?? 0) * 50 + (world.sizeTier ?? 0) * 150 // v8: growth pays
+    + (world.bounties ?? 0) * 75 + (world.rescues ?? 0) * 40
+    + (world.gatesUsed ?? 0) * 15 + (world.mined ?? 0) * 10
+    + ((world.pet?.level ?? 1) - 1) * 25 + partsOwnedCount(world) * 40
+    + (world.blackMarketDeals ?? 0) * 25
     + (world.phase === 'won' ? 1000 : 0);
 }
 
@@ -242,6 +260,10 @@ export function runSummary(world) {
     cardsPlayed: world.cards?.played ?? 0,
     encountersWon: world.cards?.encountersWon ?? 0,
     deckSize: world.cards?.deck.length + world.cards?.hand.length + world.cards?.discard.length + world.cards?.exhaust.length || 0,
+    eaten: world.eaten ?? 0, // v8: ships absorbed
+    sizeTier: world.sizeTier ?? 0, // v8: growth tier reached
+    bounties: world.bounties ?? 0,
+    rescues: world.rescues ?? 0,
     won: world.phase === 'won',
   };
 }
@@ -335,6 +357,30 @@ export function createWorld(seed = 1, best = null, dateStr = null) {
     daily, // { date, targetId, targetName, reward, done } — one per day
     triangulated: false, // three beacons placed: the route is triangulated
     bestRun: best,
+    // v8 systems (all real, all visible in HUD/map/log):
+    sizeTier: 0, // growth tier: 0 DART .. 4 LEVIATHAN
+    eatsInTier: 0, // ships eaten toward the next tier
+    eaten: 0, // ships absorbed in total
+    bounties: 0, // patrol bounties claimed
+    rescues: 0, // stranded pilots pulled out
+    prey: [], // { kind, x, y, vx, vy, angle, life } — ships to eat
+    preyTimer: 6, // first prey drifts in 6 s after launch
+    gatesUsed: 0, // warp jumps taken
+    gateCooldown: 0, // seconds until the next jump is allowed
+    mined: 0, // asteroids drilled (X)
+    rescuePod: null, // { x, y, vx, vy, life } — a stranded pilot, or null
+    rescueTimer: RESCUE_FIRST_AT, // seconds until the first pod appears
+    pet: { name: PET_NAME, level: 1, scoops: 0, x: 0, y: 0, timer: PET_SCOOP_EVERY }, // Pip, the ship's pet drone
+    trader: { angle: TRADER.angle, orbit: TRADER.orbit, x: Math.cos(TRADER.angle) * TRADER.orbit, y: Math.sin(TRADER.angle) * TRADER.orbit }, // the black-market trader
+    traderNear: false, // set while the trader is in hailing range
+    blackMarket: null, // { } while the black-market panel is open
+    blackMarketDeals: 0, // black-market purchases made
+    custom: { hull: 'standard', wings: 'delta', engine: 'ion', decal: 'star' }, // fitted shipyard parts
+    customOwned: { hull: ['standard'], wings: ['delta'], engine: ['ion'], decal: ['star'] },
+    customSlot: 0, // shipyard slot being browsed (0-3)
+    customOpen: false, // S opens the shipyard panel
+    escapePod: false, // bought in the shipyard: one hull save
+    escapePodUsed: false,
     // Roguelike deck: 10 starter cards (+ unlocks from the best run so far),
     // shuffled by a seeded rng so a run is reproducible from its seed.
     cardRng: mulberry32((seed ^ 0x9e3779b9) >>> 0),
@@ -1455,18 +1501,19 @@ function stepAsteroids(world, dt) {
   }
   if (world.hitCooldown > 0) world.hitCooldown -= dt;
   const ship = world.ship;
+  const shipR = shipRadius(world); // v8: the ship's collision radius grows with it
   for (const a of world.asteroids) {
     const d = distance(ship.x, ship.y, a.x, a.y);
     // Near miss: an asteroid grazing the hull pays +25 cr, once per pass.
-    if (d < a.r + SHIP_RADIUS + NEAR_MISS_RANGE && d >= a.r + SHIP_RADIUS && !a.nearMissed) {
+    if (d < a.r + shipR + NEAR_MISS_RANGE && d >= a.r + shipR && !a.nearMissed) {
       a.nearMissed = true;
       world.credits += NEAR_MISS_REWARD;
       spawnFloatText(world, ship.x, ship.y - 40, `NEAR MISS +${NEAR_MISS_REWARD} cr`, '#f0d47a');
       addLog(world, `NEAR MISS — an asteroid grazed the hull · +${NEAR_MISS_REWARD} cr`);
-    } else if (d > a.r + SHIP_RADIUS + NEAR_MISS_RANGE + 80) {
+    } else if (d > a.r + shipR + NEAR_MISS_RANGE + 80) {
       a.nearMissed = false;
     }
-    if (d < a.r + SHIP_RADIUS && world.hitCooldown <= 0) {
+    if (d < a.r + shipR && world.hitCooldown <= 0) {
       damageHull(world, ASTEROID_HIT_DAMAGE);
       world.stats.hits += 1;
       world.hitCooldown = ASTEROID_HIT_COOLDOWN;
@@ -1568,15 +1615,345 @@ function stepDrones(world, dt) {
   }
 }
 
+// v8: Pip, the ship's pet drone — rides 55 px off the nose and scoops
+// metal from any asteroid it passes within reach, but only while the ship
+// is actually flying, so parked scans never change the totals.
+function stepPet(world, dt) {
+  const pet = world.pet;
+  const speed = Math.hypot(world.ship.vx, world.ship.vy);
+  const pa = Math.atan2(world.ship.vy, world.ship.vx) + 2.4;
+  const px = world.ship.x + Math.cos(pa) * 55;
+  const py = world.ship.y + Math.sin(pa) * 55;
+  pet.x += (px - pet.x) * Math.min(1, dt * 6);
+  pet.y += (py - pet.y) * Math.min(1, dt * 6);
+  pet.timer -= dt;
+  if (pet.timer <= 0) {
+    pet.timer = PET_SCOOP_EVERY;
+    if (speed > 50) {
+      const reach = 180 + 60 * (pet.level - 1);
+      for (const a of world.asteroids) {
+        if (distance(pet.x, pet.y, a.x, a.y) < reach) {
+          a.x = 99999; a.y = 99999;
+          world.resources.metal = (world.resources.metal ?? 0) + 2;
+          pet.scoops += 1;
+          spawnFloatText(world, pet.x, pet.y - 18, 'PIP +2 metal', '#9be8ff');
+          if (pet.scoops >= 5 && pet.level === 1) { pet.level = 2; addLog(world, 'PIP grew up — scoop range up'); }
+          else if (pet.scoops >= 12 && pet.level === 2) { pet.level = 3; addLog(world, 'PIP is a veteran now — scoop range up'); }
+          break;
+        }
+      }
+    }
+  }
+}
+
+// --- v8: eat-to-grow ---
+// Spawn a prey ship near the player (nearShip: right beside the nose, for
+// staging/tests). Prey drift on their own velocity and despawn after a
+// minute or far from the sun.
+export function spawnPrey(world, kind, nearShip = false) {
+  const def = preyDef(kind);
+  let x, y, vx, vy;
+  if (nearShip) {
+    x = world.ship.x + 20;
+    y = world.ship.y;
+    vx = 0; vy = 0;
+  } else {
+    const a = Math.random() * Math.PI * 2;
+    const d = 500 + Math.random() * 200;
+    x = world.ship.x + Math.cos(a) * d;
+    y = world.ship.y + Math.sin(a) * d;
+    const va = Math.random() * Math.PI * 2;
+    vx = Math.cos(va) * def.speed;
+    vy = Math.sin(va) * def.speed;
+  }
+  const prey = { kind, name: def.name, size: def.size, x, y, vx, vy, angle: Math.atan2(vy, vx), life: 0 };
+  world.prey.push(prey);
+  return prey;
+}
+
+function eatPrey(world, prey) {
+  const def = preyDef(prey.kind);
+  world.prey = world.prey.filter((p) => p !== prey);
+  world.eaten += 1;
+  world.eatsInTier += 1;
+  world.ship.fuel = Math.max(0, world.ship.fuel - EAT_FUEL_COST);
+  world.ship.hull = Math.min(hullMax(world), world.ship.hull + EAT_HULL_GAIN);
+  world.credits += def.rewardCr;
+  for (const [k, v] of Object.entries(def.reward)) world.resources[k] = (world.resources[k] ?? 0) + v;
+  burst(world, prey.x, prey.y, '#f0d47a', 18);
+  spawnRing(world, prey.x, prey.y, '#f0d47a', 140);
+  spawnFloatText(world, world.ship.x, world.ship.y - 46, `EATEN ${def.name} +${def.rewardCr}cr`, '#f0d47a');
+  addLog(world, `Absorbed a ${def.name} — +${def.rewardCr} cr · the ship grows`);
+  if (def.hostile) {
+    world.bounties += 1;
+    world.credits += def.bounty;
+    addGuildRep(world, 2);
+    addLog(world, `BOUNTY CLAIMED — a pirate patrol, +${def.bounty} cr · Guild +2`);
+    spawnFloatText(world, world.ship.x, world.ship.y - 66, `BOUNTY +${def.bounty}cr`, '#ff9a70');
+  }
+  const tier = SIZE_TIERS[world.sizeTier];
+  if (tier.eatsToNext > 0 && world.eatsInTier >= tier.eatsToNext) {
+    world.sizeTier += 1;
+    world.eatsInTier = 0;
+    world.credits += TIER_UP_BONUS;
+    spawnFlash(world, 'rgba(240, 212, 122, 0.35)', 0.6);
+    burst(world, world.ship.x, world.ship.y, '#ffd94d', 30);
+    spawnFloatText(world, world.ship.x, world.ship.y - 70, `GROWTH — ${sizeTierName(world)}!`, '#ffd94d');
+    addLog(world, `The SS Lumen grows — now a ${sizeTierName(world)}-class ship · +${TIER_UP_BONUS} cr`);
+    showToast(world, `THE SHIP GROWS — ${sizeTierName(world)} CLASS`, 3);
+  }
+}
+
+function stepPrey(world, dt, input) {
+  // Prey only drifts in while the ship is flying — a parked ship never
+  // gets a surprise visitor, and parked scans stay deterministic.
+  const speed = Math.hypot(world.ship.vx, world.ship.vy);
+  world.preyTimer -= dt;
+  if (world.preyTimer <= 0) {
+    world.preyTimer = PREY_SPAWN_EVERY;
+    if ((input?.thrust || speed > 50) && world.prey.length < PREY_MAX) {
+      const roll = Math.random();
+      spawnPrey(world, roll < 0.5 ? 'shuttle' : roll < 0.8 ? 'freighter' : 'patrol');
+    }
+  }
+  const shipR = shipRadius(world);
+  for (const prey of [...world.prey]) {
+    prey.life += dt;
+    prey.x += prey.vx * dt;
+    prey.y += prey.vy * dt;
+    prey.angle = Math.atan2(prey.vy, prey.vx);
+    if (prey.life > 60 || Math.hypot(prey.x, prey.y) > 4200) {
+      world.prey = world.prey.filter((p) => p !== prey);
+      continue;
+    }
+    const d = distance(world.ship.x, world.ship.y, prey.x, prey.y);
+    if (d >= shipR + preyRadius(prey)) continue;
+    const def = preyDef(prey.kind);
+    if (def.hostile && !canEat(world, prey)) {
+      // Rammed a patrol too early: it fights back and flees.
+      world.prey = world.prey.filter((p) => p !== prey);
+      damageHull(world, PATROL_FIGHTBACK_DAMAGE);
+      world.hitCooldown = 1.0;
+      burst(world, prey.x, prey.y, '#ff6b5e', 16);
+      addLog(world, 'A patrol fought back — the SS Lumen is too small to eat it yet');
+      showToast(world, 'PATROL FOUGHT BACK — grow bigger first', 3);
+    } else if (canEat(world, prey)) {
+      if (world.ship.fuel <= EAT_FUEL_COST) {
+        // Too low on fuel to absorb: the prey slips away.
+        prey.vx = ((prey.x - world.ship.x) / (d || 1)) * 120;
+        prey.vy = ((prey.y - world.ship.y) / (d || 1)) * 120;
+        if (!prey.warned) {
+          prey.warned = true;
+          showToast(world, 'Too low on fuel to absorb that ship', 2);
+        }
+      } else {
+        eatPrey(world, prey);
+      }
+    } else if (preyTooBig(world, prey)) {
+      // Too big to eat: shove it aside so it never sits on the ship.
+      prey.vx = ((prey.x - world.ship.x) / (d || 1)) * 120;
+      prey.vy = ((prey.y - world.ship.y) / (d || 1)) * 120;
+    }
+  }
+}
+
+// --- v8: warp gates, rescue pods, black market ---
+function stepGates(world, dt) {
+  if (world.gateCooldown > 0) world.gateCooldown -= dt;
+  if (world.gateCooldown > 0) return;
+  // Warping only counts while flying through a gate — a parked ship at a
+  // planet that happens to sit near a gate never jumps by accident.
+  const speed = Math.hypot(world.ship.vx, world.ship.vy);
+  if (speed <= 50) return;
+  for (const gate of WARP_GATES) {
+    if (distance(world.ship.x, world.ship.y, gate.x, gate.y) >= WARP_RADIUS) continue;
+    if (world.ship.fuel < WARP_FUEL_COST) {
+      if (!world.gateWarned) {
+        world.gateWarned = true;
+        showToast(world, 'Warp gate needs 3 fuel — refuel at the station', 3);
+      }
+      return;
+    }
+    const other = WARP_GATES.find((g) => g.id !== gate.id);
+    world.ship.fuel -= WARP_FUEL_COST;
+    world.ship.x = other.x + 100;
+    world.ship.y = other.y;
+    world.ship.vx = 0; world.ship.vy = 0;
+    world.gatesUsed += 1;
+    world.gateCooldown = WARP_COOLDOWN;
+    world.gateWarned = false;
+    burst(world, other.x, other.y, '#9be8ff', 24);
+    spawnRing(world, other.x, other.y, '#9be8ff', 200);
+    spawnFlash(world, 'rgba(155, 232, 255, 0.3)', 0.5);
+    addLog(world, `Warp gate — jumped across the system · −${WARP_FUEL_COST} fuel`);
+    showToast(world, 'WARP JUMP', 2);
+    return;
+  }
+}
+
+function stepRescuePod(world, dt, input) {
+  const speed = Math.hypot(world.ship.vx, world.ship.vy);
+  if (world.rescuePod === null) {
+    // Pods only call while the ship is out flying.
+    if (!input?.thrust && speed <= 50) return;
+    world.rescueTimer -= dt;
+    if (world.rescueTimer > 0) return;
+    const a = Math.random() * Math.PI * 2;
+    const d = 400 + Math.random() * 400;
+    world.rescuePod = {
+      x: world.ship.x + Math.cos(a) * d, y: world.ship.y + Math.sin(a) * d,
+      vx: 15, vy: -8, life: RESCUE_POD_LIFE,
+    };
+    addLog(world, 'Distress beacon — a rescue pod is drifting out there');
+    showToast(world, 'DISTRESS BEACON — rescue pod nearby', 3);
+    return;
+  }
+  const pod = world.rescuePod;
+  pod.life -= dt;
+  pod.x += pod.vx * dt;
+  pod.y += pod.vy * dt;
+  if (pod.life <= 0) {
+    world.rescuePod = null;
+    world.rescueTimer = RESCUE_RESPAWN;
+    addLog(world, 'The rescue pod drifted on — too late');
+    return;
+  }
+  if (distance(world.ship.x, world.ship.y, pod.x, pod.y) < shipRadius(world) + 26) {
+    world.rescuePod = null;
+    world.rescueTimer = RESCUE_RESPAWN;
+    world.rescues += 1;
+    world.credits += RESCUE_REWARD;
+    world.crew.mara.xp += 1;
+    addGuildRep(world, 1);
+    burst(world, pod.x, pod.y, '#8fe8dd', 14);
+    addLog(world, `Rescued a stranded pilot — +${RESCUE_REWARD} cr · Mara +1 XP · Guild +1`);
+    showToast(world, `RESCUED A PILOT +${RESCUE_REWARD}cr`, 3);
+  }
+}
+
+// The black-market trader sails a slow circle at radius 1500. Hail it with
+// T when it is close — the panel only opens in range.
+function stepTrader(world, dt) {
+  const t = world.trader;
+  t.angle += TRADER.speed * dt;
+  t.x = Math.cos(t.angle) * t.orbit;
+  t.y = Math.sin(t.angle) * t.orbit;
+  const near = distance(world.ship.x, world.ship.y, t.x, t.y) < TRADER_RANGE;
+  if (near && !world.traderNear) showToast(world, 'THE GILDED MOTH — press T to trade', 3);
+  world.traderNear = near;
+}
+
+export function nearTrader(world) {
+  return distance(world.ship.x, world.ship.y, world.trader.x, world.trader.y) < TRADER_RANGE;
+}
+
+export function openBlackMarket(world) {
+  if (world.encounter !== null || world.anomaly !== null || world.draft !== null || world.event !== null) return false;
+  if (!nearTrader(world)) return false;
+  world.blackMarket = { };
+  return true;
+}
+
+export function chooseBlackMarket(world, index) {
+  if (world.blackMarket === null) return false;
+  if (index === 2) { world.blackMarket = null; return true; }
+  if (index === 1) {
+    if (world.credits < BLACK_MARKET_ALLOY_COST) { showToast(world, 'Not enough credits', 2); return false; }
+    world.credits -= BLACK_MARKET_ALLOY_COST;
+    world.resources.alloy = (world.resources.alloy ?? 0) + 10;
+    world.blackMarketDeals += 1;
+    addLog(world, `Black market — bought 10 alloy for ${BLACK_MARKET_ALLOY_COST} cr`);
+  } else {
+    if (world.credits < BLACK_MARKET_CARD_COST) { showToast(world, 'Not enough credits', 2); return false; }
+    world.credits -= BLACK_MARKET_CARD_COST;
+    const card = CARDS[Math.floor(Math.random() * CARDS.length)];
+    world.cards.deck.push({ uid: world.nextUid++, cardId: card.id, up: false });
+    world.blackMarketDeals += 1;
+    addLog(world, `Black market — bought a rare card, ${card.name}, for ${BLACK_MARKET_CARD_COST} cr`);
+  }
+  world.blackMarket = null;
+  return true;
+}
+
+// --- v8: asteroid mining (X drills the nearest asteroid) ---
+export function mineAsteroid(world) {
+  if (world.phase !== 'playing') return false;
+  let best = null;
+  let bestD = 120;
+  for (const a of world.asteroids) {
+    const d = distance(world.ship.x, world.ship.y, a.x, a.y);
+    if (d < bestD) { best = a; bestD = d; }
+  }
+  if (best === null) return false;
+  if (world.ship.fuel < 1) { showToast(world, 'No fuel to run the drill', 2); return false; }
+  best.x = 99999; best.y = 99999;
+  world.ship.fuel -= 1;
+  world.mined += 1;
+  const crystal = Math.random() < 0.3;
+  if (crystal) world.resources.crystal = (world.resources.crystal ?? 0) + 2;
+  else world.resources.metal = (world.resources.metal ?? 0) + 3;
+  burst(world, world.ship.x + Math.cos(world.ship.angle) * 30, world.ship.y + Math.sin(world.ship.angle) * 30, '#c8d4ff', 10);
+  addLog(world, crystal ? 'Drilled an asteroid — +2 crystal' : 'Drilled an asteroid — +3 metal');
+  return true;
+}
+
+// --- v8: the shipyard (S opens it at the station) ---
+export function toggleCustom(world) {
+  if (world.phase !== 'playing') return false;
+  if (world.customOpen) { world.customOpen = false; return true; }
+  if (world.encounter !== null || world.anomaly !== null || world.draft !== null || world.event !== null) return false;
+  if (!nearStation(world)) { showToast(world, 'Dock at the station to open the shipyard (S)', 3); return false; }
+  world.customOpen = true;
+  world.customSlot = 0;
+  return true;
+}
+
+export function chooseCustomSlot(world, index) {
+  if (!world.customOpen) return false;
+  if (index < 0 || index >= SHIP_PART_SLOTS.length) return false;
+  world.customSlot = index;
+  return true;
+}
+
+export function chooseCustomOption(world, index) {
+  if (!world.customOpen) return false;
+  const slot = SHIP_PART_SLOTS[world.customSlot];
+  const options = partOptions(slot);
+  if (index < 0 || index >= options.length) return false;
+  const part = options[index];
+  if ((world.customOwned[slot] || []).includes(part.id)) {
+    world.custom[slot] = part.id;
+    addLog(world, `Fitted ${part.name}`);
+    return true;
+  }
+  if (world.credits < part.cost) { showToast(world, `Need ${part.cost} cr for ${part.name}`, 2); return false; }
+  world.credits -= part.cost;
+  world.customOwned[slot].push(part.id);
+  world.custom[slot] = part.id;
+  addLog(world, `Bought ${part.name} for ${part.cost} cr — fitted`);
+  return true;
+}
+
+export function buyEscapePod(world) {
+  if (!world.customOpen) return false;
+  if (world.escapePod) { showToast(world, 'Escape pod already fitted', 2); return false; }
+  if (world.credits < ESCAPE_POD_COST) { showToast(world, `Escape pod costs ${ESCAPE_POD_COST} cr`, 2); return false; }
+  world.credits -= ESCAPE_POD_COST;
+  world.escapePod = true;
+  addLog(world, `Bought an escape pod for ${ESCAPE_POD_COST} cr — one hull save`);
+  return true;
+}
+
 function stepShip(world, input, dt) {
   const ship = world.ship;
   const thrust = thrustPower(world);
-  if (input.left) ship.angle -= SHIP_TURN * dt;
-  if (input.right) ship.angle += SHIP_TURN * dt;
+  const turn = SHIP_TURN * customTurnMult(world); // v8: swept/twin wings turn faster
+  if (input.left) ship.angle -= turn * dt;
+  if (input.right) ship.angle += turn * dt;
   if (input.thrust && ship.fuel > 0) {
     ship.vx += Math.cos(ship.angle) * thrust * dt;
     ship.vy += Math.sin(ship.angle) * thrust * dt;
-    ship.fuel = Math.max(0, ship.fuel - FUEL_THRUST_DRAIN * diffFuelMult(world) * dt);
+    ship.fuel = Math.max(0, ship.fuel - FUEL_THRUST_DRAIN * customFuelMult(world) * diffFuelMult(world) * dt); // v8: fusion drive sips fuel
     const bx = ship.x - Math.cos(ship.angle) * 16;
     const by = ship.y - Math.sin(ship.angle) * 16;
     world.fx.push({
@@ -1614,6 +1991,8 @@ export function stepWorld(world, input, dt) {
   if (world.anomaly !== null) return; // anomaly card: the world waits
   if (world.cardsOpen) return; // card collection view: the world waits
   if (world.techOpen || world.logbookOpen || world.helpOpen) return; // panels pause the world
+  if (world.customOpen) return; // v8 shipyard: the world waits
+  if (world.blackMarket !== null) return; // v8 black market: the world waits
   dt = Math.min(dt, 0.05);
   world.time += dt;
   // v7 life support + solar heat. Oxygen drains slowly in flight (0.05/s,
@@ -1677,6 +2056,12 @@ export function stepWorld(world, input, dt) {
   stepFlare(world, dt);
   stepMines(world, dt);
   stepDrones(world, dt);
+  // v8 living system: prey ships to eat, warp gates, rescue pods, Pip, trader.
+  stepPrey(world, dt, input);
+  stepGates(world, dt);
+  stepRescuePod(world, dt, input);
+  stepPet(world, dt);
+  stepTrader(world, dt);
   // Chart Relay colony: grows a level every 2 sols (max 3) and pays
   // 15 cr per level every new Sol while the relay stands.
   const colonyTick = tickColony(world, solOf(world));
@@ -1756,6 +2141,22 @@ export function stepWorld(world, input, dt) {
     return;
   }
   if (world.ship.hull <= 0) {
+    // v8 escape pod: one save per run — the pod fires, the ship limps home.
+    if (world.escapePod && !world.escapePodUsed) {
+      world.escapePodUsed = true;
+      world.escapePod = false;
+      world.ship.hull = 25;
+      world.ship.fuel = Math.max(20, world.ship.fuel);
+      world.ship.x = world.station.x + 62;
+      world.ship.y = world.station.y;
+      world.ship.vx = 0; world.ship.vy = 0;
+      world.hitCooldown = 1.0;
+      spawnFlash(world, 'rgba(240, 212, 122, 0.5)', 0.8);
+      burst(world, world.ship.x, world.ship.y, '#f0d47a', 24);
+      addLog(world, 'ESCAPE POD FIRED — the SS Lumen limps home on 25 hull');
+      showToast(world, 'ESCAPE POD — hull 25 · back at the station', 4);
+      return;
+    }
     world.ship.hull = 0;
     world.phase = 'lost';
     spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);

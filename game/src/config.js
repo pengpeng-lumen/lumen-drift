@@ -526,3 +526,77 @@ export function formatYield(yield_) {
 export function yieldTotal(yield_) {
   return RESOURCES.reduce((sum, r) => sum + (yield_[r.key] ?? 0), 0);
 }
+
+// --- v8: eat-to-grow (Peng's rule, 2026-12-06) ---
+// Random ships drift through the system. The SS Lumen can absorb any ship
+// smaller than itself and grows: five size tiers, each with its own name,
+// scale and appetite. Patrol craft are hostile — ram one too early and it
+// fights back; outgrow it and the bounty is yours.
+export const SIZE_TIERS = [
+  { id: 'dart', name: 'DART', scale: 1.0, eatsToNext: 3, desc: 'A survey dart — eats shuttles' },
+  { id: 'skiff', name: 'SKIFF', scale: 1.25, eatsToNext: 4, desc: 'A skiff — eats freighters too' },
+  { id: 'frigate', name: 'FRIGATE', scale: 1.55, eatsToNext: 5, desc: 'A frigate — eats patrol craft' },
+  { id: 'cruiser', name: 'CRUISER', scale: 1.9, eatsToNext: 6, desc: 'A cruiser — nothing this size is safe' },
+  { id: 'leviathan', name: 'LEVIATHAN', scale: 2.3, eatsToNext: 0, desc: 'The biggest thing in the Drift' },
+];
+export const PREY_TYPES = [
+  { kind: 'shuttle', name: 'SHUTTLE', size: 1, speed: 55, rewardCr: 25, reward: { metal: 4 }, hostile: false },
+  { kind: 'freighter', name: 'FREIGHTER', size: 2, speed: 38, rewardCr: 45, reward: { metal: 8, alloy: 2 }, hostile: false },
+  { kind: 'patrol', name: 'PATROL', size: 3, speed: 80, rewardCr: 60, reward: { metal: 6, alloy: 4 }, hostile: true, bounty: 60 },
+];
+export const PREY_MAX = 3;
+export const PREY_SPAWN_EVERY = 14; // seconds between spawns while room
+export const EAT_FUEL_COST = 2; // fuel burned absorbing a ship
+export const EAT_HULL_GAIN = 4; // hull patched from the absorbed ship
+export const TIER_UP_BONUS = 50; // credits paid on growing a size tier
+export const PATROL_FIGHTBACK_DAMAGE = 8; // hull lost ramming a patrol too early
+
+// --- v8 shipyard: buy ship parts at the station (S opens the shipyard) ---
+// Four slots, three options each; the first option in every slot is free.
+// Every part is real: hull and engine parts change the ship's numbers,
+// wings change its handling, decals are painted on the hull and visible
+// in every screenshot.
+export const SHIP_PARTS = {
+  hull: [
+    { id: 'standard', name: 'STANDARD HULL', cost: 0, desc: 'Factory plating' },
+    { id: 'armored', name: 'ARMORED PLATE', cost: 80, desc: 'Hull max +25' },
+    { id: 'sleek', name: 'SLEEK FRAME', cost: 80, desc: 'Thrust +10%' },
+  ],
+  wings: [
+    { id: 'delta', name: 'DELTA WINGS', cost: 0, desc: 'Factory wings' },
+    { id: 'swept', name: 'SWEPT WINGS', cost: 60, desc: 'Thrust +5% · turn +10%' },
+    { id: 'twin', name: 'TWIN BOOMS', cost: 60, desc: 'Turn +15%' },
+  ],
+  engine: [
+    { id: 'ion', name: 'ION DRIVE', cost: 0, desc: 'Factory drive' },
+    { id: 'plasma', name: 'PLASMA DRIVE', cost: 90, desc: 'Thrust +10%' },
+    { id: 'fusion', name: 'FUSION DRIVE', cost: 90, desc: 'Fuel burn -15%' },
+  ],
+  decal: [
+    { id: 'star', name: 'STAR DECAL', cost: 0, desc: 'A gold star on the hull' },
+    { id: 'comet', name: 'COMET DECAL', cost: 30, desc: 'The Moth, on the hull' },
+    { id: 'eye', name: 'CHART EYE', cost: 30, desc: 'The First Crew watches' },
+  ],
+};
+export const SHIP_PART_SLOTS = ['hull', 'wings', 'engine', 'decal'];
+export const ESCAPE_POD_COST = 150; // one-shot hull save, bought in the shipyard
+
+// --- v8 warp gates, rescue pods, pet, black market, weather ---
+export const WARP_GATES = [
+  { id: 'gate-a', name: 'GATE A', x: -900, y: 600 },
+  { id: 'gate-b', name: 'GATE B', x: 2600, y: -1400 },
+];
+export const WARP_RADIUS = 70;
+export const WARP_FUEL_COST = 3;
+export const WARP_COOLDOWN = 5; // seconds between jumps
+export const RESCUE_REWARD = 30; // credits for pulling a stranded pilot out
+export const RESCUE_FIRST_AT = 18; // seconds into the mission the first pod appears
+export const RESCUE_RESPAWN = 30; // seconds after a rescue before the next pod
+export const RESCUE_POD_LIFE = 60; // seconds a pod waits before drifting on
+export const PET_NAME = 'PIP';
+export const PET_SCOOP_EVERY = 12; // seconds between Pip's asteroid scoops
+export const TRADER = { name: 'THE GILDED MOTH', angle: 0.9, orbit: 1500, speed: 0.012, size: 30 };
+export const TRADER_RANGE = 150; // px to hail the black market
+export const BLACK_MARKET_CARD_COST = 80;
+export const BLACK_MARKET_ALLOY_COST = 50;
+export const WEATHERS = ['CLEAR', 'DUST', 'STORM'];

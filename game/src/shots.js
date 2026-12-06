@@ -5,7 +5,7 @@
 // ?shot=cover | map | cards | win — with &seed=1.
 
 import { DRAFT_CARDS, ENCOUNTERS, EVENTS, yieldTotal } from './config.js';
-import { addLog, buildStartingDeck, distance, drawCards, launchWorld, planetPosition, startEncounter } from './world.js';
+import { addLog, buildStartingDeck, distance, drawCards, launchWorld, planetPosition, spawnFloatText, startEncounter } from './world.js';
 
 function findPlanet(world, id) {
   return world.planets.find((p) => p.id === id);
@@ -125,6 +125,30 @@ export function stageShot(world, name) {
     world.discoveries += 1;
     world.daily = { date: '2026-12-06', targetId: 'pyra', targetName: 'Pyra-8', reward: 100, done: false };
     addLog(world, 'TRIANGULATION COMPLETE — three beacons fix the route home · +1 discovery · +50 cr');
+    // v8 on the cover: the ship has GROWN — FRIGATE tier, 7 ships eaten,
+    // one patrol bounty claimed — and wears the shipyard: armored plate,
+    // twin booms, plasma drive, comet decal. A shuttle is being absorbed
+    // right at the nose (gold burst + floating text), a patrol circles
+    // beyond it, and Pip rides along at Lv2.
+    world.sizeTier = 2;
+    world.eatsInTier = 2;
+    world.eaten = 7;
+    world.bounties = 1;
+    world.mined = 2;
+    world.gatesUsed = 1;
+    world.rescues = 1;
+    world.custom = { hull: 'armored', wings: 'twin', engine: 'plasma', decal: 'comet' };
+    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'plasma'], decal: ['star', 'comet'] };
+    world.pet.level = 2;
+    world.pet.scoops = 6;
+    world.pet.x = world.ship.x - 50;
+    world.pet.y = world.ship.y + 55;
+    world.prey = [
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 55, y: world.ship.y - 28, vx: -10, vy: 0, angle: Math.PI, life: 2 },
+      { kind: 'patrol', name: 'PATROL', size: 3, x: world.ship.x + 130, y: world.ship.y - 90, vx: 0, vy: 10, angle: 0.5, life: 4 },
+    ];
+    spawnFloatText(world, world.ship.x, world.ship.y - 46, 'EATEN SHUTTLE +25cr', '#f0d47a');
+    addLog(world, 'Absorbed a SHUTTLE — +25 cr · the ship grows');
     world.mouseTarget = { x: ossa.x, y: ossa.y };
     world.event = { def: EVENTS[0] };
     world.eventsDone = ['choir'];
@@ -172,6 +196,27 @@ export function stageShot(world, name) {
     world.maxHeat = 22;
     const fable = findPlanet(world, 'fable');
     placeShipNear(world, fable, -320, 180);
+    // v8 on the map: SKIFF tier, 4 ships eaten, a freighter and a shuttle
+    // on the map, a rescue pod drifting near the ship, Pip at Lv2, and the
+    // sleek / swept / fusion / eye shipyard fit.
+    world.sizeTier = 1;
+    world.eatsInTier = 1;
+    world.eaten = 4;
+    world.bounties = 1;
+    world.mined = 2;
+    world.gatesUsed = 1;
+    world.rescues = 1;
+    world.custom = { hull: 'sleek', wings: 'swept', engine: 'fusion', decal: 'eye' };
+    world.customOwned = { hull: ['standard', 'sleek'], wings: ['delta', 'swept'], engine: ['ion', 'fusion'], decal: ['star', 'eye'] };
+    world.pet.level = 2;
+    world.pet.scoops = 6;
+    world.pet.x = world.ship.x - 40;
+    world.pet.y = world.ship.y + 50;
+    world.prey = [
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 300, y: world.ship.y - 200, vx: 0, vy: 0, angle: 0, life: 2 },
+      { kind: 'freighter', name: 'FREIGHTER', size: 2, x: world.ship.x - 500, y: world.ship.y + 350, vx: 0, vy: 0, angle: 2, life: 2 },
+    ];
+    world.rescuePod = { x: world.ship.x + 420, y: world.ship.y + 260, vx: 0, vy: 0, life: 40 };
     world.phase = 'map';
     return true;
   }
@@ -246,6 +291,22 @@ export function stageShot(world, name) {
     // v7 at the win: the daily contract is done, the route is
     // triangulated, the crew are veterans, and the ship once flew heat 85
     // by the sun and lived — 10 of 12 medals.
+    // v8 at the win: LEVIATHAN tier, 9 ships eaten, 3 bounties, 3 rescues,
+    // 2 warps, 4 asteroids mined, Pip Lv3, the escape pod fired once, and
+    // two black-market deals — 14 of 16 medals.
+    world.sizeTier = 4;
+    world.eatsInTier = 0;
+    world.eaten = 9;
+    world.bounties = 3;
+    world.rescues = 3;
+    world.gatesUsed = 2;
+    world.mined = 4;
+    world.pet.level = 3;
+    world.pet.scoops = 12;
+    world.escapePodUsed = true;
+    world.blackMarketDeals = 2;
+    world.custom = { hull: 'armored', wings: 'twin', engine: 'fusion', decal: 'comet' };
+    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'fusion'], decal: ['star', 'comet'] };
     world.daily = { date: '2026-12-06', targetId: 'cinder', targetName: 'Cinder-10', reward: 120, done: true };
     world.triangulated = true;
     world.maxHeat = 85;

@@ -30,6 +30,7 @@ export function createInput(canvas) {
     refineryPressed: false, // Q refines at the station
     salvagePressed: false, // Z salvages the nearest wreck
     liveryPressed: false, // K repaints the ship (v7 liveries)
+    shipyardPressed: false, // S opens the shipyard at the station (v8)
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -72,6 +73,7 @@ export function createInput(canvas) {
     if (event.code === 'KeyQ') input.refineryPressed = true;
     if (event.code === 'KeyZ') input.salvagePressed = true;
     if (event.code === 'KeyK') input.liveryPressed = true;
+    if (event.code === 'KeyS') input.shipyardPressed = true; // v8 shipyard
     if (event.code === 'Digit0') input.fleePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
@@ -142,6 +144,7 @@ export function consumePresses(input) {
     refinery: input.refineryPressed,
     salvage: input.salvagePressed,
     livery: input.liveryPressed,
+    shipyard: input.shipyardPressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -170,5 +173,6 @@ export function consumePresses(input) {
   input.refineryPressed = false;
   input.salvagePressed = false;
   input.liveryPressed = false;
+  input.shipyardPressed = false;
   return pressed;
 }
