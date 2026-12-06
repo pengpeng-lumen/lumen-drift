@@ -1,11 +1,13 @@
 // Lumen Drift v2 — keyboard and mouse. Held keys steer the ship; single presses
 // (E scan, M map, P pause, R restart, Enter launch, 1/2 event choices, 1-4
 // station upgrades) arrive as one-frame flags the main loop consumes.
-import { VIEW_H, VIEW_W } from './config.js';
+import { VIEW_H, VIEW_W, ATTACK_BUTTON } from './config.js';
 
 export function createInput(canvas) {
   const input = {
     left: false, right: false, thrust: false, brake: false,
+    fireHeld: false, // v9: hold Shift to fire the ship's gun
+    attackHeld: false, // v9: hold the canvas ATTACK button to fire
     scanPressed: false, mapPressed: false, pausePressed: false,
     restartPressed: false, launchPressed: false,
     choicePressed: null, // 0, 1 or 2 while an event panel or draft is open
@@ -40,6 +42,7 @@ export function createInput(canvas) {
     input.right = held.has('ArrowRight') || held.has('KeyD');
     input.thrust = held.has('ArrowUp') || held.has('KeyW');
     input.brake = held.has('Space');
+    input.fireHeld = held.has('ShiftLeft') || held.has('ShiftRight');
   }
 
   window.addEventListener('keydown', (event) => {
@@ -100,6 +103,19 @@ export function createInput(canvas) {
     input.mouseX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
     input.mouseY = ((event.clientY - rect.top) / rect.height) * VIEW_H;
   });
+  canvas.addEventListener('mousedown', (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * VIEW_W;
+    const y = ((event.clientY - rect.top) / rect.height) * VIEW_H;
+    // v9: holding the ATTACK button fires the gun (touch + mouse).
+    if (x >= ATTACK_BUTTON.x && x <= ATTACK_BUTTON.x + ATTACK_BUTTON.w
+      && y >= ATTACK_BUTTON.y && y <= ATTACK_BUTTON.y + ATTACK_BUTTON.h) {
+      input.attackHeld = true;
+    }
+  });
+  const releaseAttack = () => { input.attackHeld = false; };
+  canvas.addEventListener('mouseup', releaseAttack);
+  canvas.addEventListener('mouseleave', releaseAttack);
   canvas.addEventListener('click', (event) => {
     const rect = canvas.getBoundingClientRect();
     input.clickX = ((event.clientX - rect.left) / rect.width) * VIEW_W;

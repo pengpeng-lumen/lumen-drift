@@ -137,16 +137,32 @@ export function stageShot(world, name) {
     world.mined = 2;
     world.gatesUsed = 1;
     world.rescues = 1;
-    world.custom = { hull: 'armored', wings: 'twin', engine: 'plasma', decal: 'comet' };
-    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'plasma'], decal: ['star', 'comet'] };
+    world.custom = { hull: 'armored', wings: 'twin', engine: 'plasma', decal: 'comet', weapon: 'spread' };
+    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'plasma'], decal: ['star', 'comet'], weapon: ['pulse', 'spread'] };
     world.pet.level = 2;
     world.pet.scoops = 6;
     world.pet.x = world.ship.x - 50;
     world.pet.y = world.ship.y + 55;
+    // v9 on the cover: the gun is live — the SPREAD CANNON is fitted, three
+    // kills on the board, a pirate shot half to pieces (SOFTENED — EATABLE)
+    // with two gold tracers in flight and a red pirate shot inbound, the
+    // shield at 20/25, and a damage number over the pirate. The pirate sits
+    // close (ship+70,+60) so it stays in frame at the cover's zoom 3.
+    world.kills = 3;
+    world.killStreak = 3;
+    world.killStreakBest = 3;
+    world.pirateKills = 1;
+    world.shield = 20;
     world.prey = [
-      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 55, y: world.ship.y - 28, vx: -10, vy: 0, angle: Math.PI, life: 2 },
-      { kind: 'patrol', name: 'PATROL', size: 3, x: world.ship.x + 130, y: world.ship.y - 90, vx: 0, vy: 10, angle: 0.5, life: 4 },
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 55, y: world.ship.y - 28, vx: -10, vy: 0, angle: Math.PI, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
+      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + 70, y: world.ship.y + 60, vx: 0, vy: 10, angle: 0.5, life: 4, hp: 12, maxHp: 25, fireTimer: 1.5, fleeing: false },
     ];
+    world.bullets = [
+      { x: world.ship.x + 35, y: world.ship.y + 30, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.1, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + 25, y: world.ship.y + 22, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.06, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + 55, y: world.ship.y + 45, vx: -210, vy: -210, dmg: 4, pierce: false, life: 0.1, range: 650, from: 'pirate', hit: false },
+    ];
+    spawnFloatText(world, world.ship.x + 70, world.ship.y + 32, '-6', '#ffd34d');
     spawnFloatText(world, world.ship.x, world.ship.y - 46, 'EATEN SHUTTLE +25cr', '#f0d47a');
     addLog(world, 'Absorbed a SHUTTLE — +25 cr · the ship grows');
     world.mouseTarget = { x: ossa.x, y: ossa.y };
@@ -206,15 +222,23 @@ export function stageShot(world, name) {
     world.mined = 2;
     world.gatesUsed = 1;
     world.rescues = 1;
-    world.custom = { hull: 'sleek', wings: 'swept', engine: 'fusion', decal: 'eye' };
-    world.customOwned = { hull: ['standard', 'sleek'], wings: ['delta', 'swept'], engine: ['ion', 'fusion'], decal: ['star', 'eye'] };
+    world.custom = { hull: 'sleek', wings: 'swept', engine: 'fusion', decal: 'eye', weapon: 'pulse' };
+    world.customOwned = { hull: ['standard', 'sleek'], wings: ['delta', 'swept'], engine: ['ion', 'fusion'], decal: ['star', 'eye'], weapon: ['pulse'] };
     world.pet.level = 2;
     world.pet.scoops = 6;
     world.pet.x = world.ship.x - 40;
     world.pet.y = world.ship.y + 50;
+    // v9 on the map: busier skies — a pirate chasing the ship, a shuttle
+    // and a freighter in the same frame, two kills on the board.
+    world.kills = 2;
+    world.killStreak = 2;
+    world.killStreakBest = 2;
+    world.pirateKills = 1;
+    world.shield = 22;
     world.prey = [
-      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 300, y: world.ship.y - 200, vx: 0, vy: 0, angle: 0, life: 2 },
-      { kind: 'freighter', name: 'FREIGHTER', size: 2, x: world.ship.x - 500, y: world.ship.y + 350, vx: 0, vy: 0, angle: 2, life: 2 },
+      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + 260, y: world.ship.y - 160, vx: -40, vy: 30, angle: 2.5, life: 2, hp: 18, maxHp: 25, fireTimer: 1.0, fleeing: false },
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 300, y: world.ship.y - 200, vx: 0, vy: 0, angle: 0, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
+      { kind: 'freighter', name: 'FREIGHTER', size: 2, x: world.ship.x - 500, y: world.ship.y + 350, vx: 0, vy: 0, angle: 2, life: 2, hp: 20, maxHp: 20, fireTimer: 0, fleeing: false },
     ];
     world.rescuePod = { x: world.ship.x + 420, y: world.ship.y + 260, vx: 0, vy: 0, life: 40 };
     world.phase = 'map';
@@ -305,8 +329,17 @@ export function stageShot(world, name) {
     world.pet.scoops = 12;
     world.escapePodUsed = true;
     world.blackMarketDeals = 2;
-    world.custom = { hull: 'armored', wings: 'twin', engine: 'fusion', decal: 'comet' };
-    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'fusion'], decal: ['star', 'comet'] };
+    // v9 at the win: 12 gun kills, 5 pirates sunk, a ×5 streak, the
+    // RAILGUN fitted and all three guns owned, every bounty paid — 18 of
+    // 20 medals.
+    world.kills = 12;
+    world.pirateKills = 5;
+    world.killStreakBest = 5;
+    world.killStreak = 5;
+    world.shield = 25;
+    world.bountyBoard = world.bountyBoard.map((b) => ({ ...b, done: true, paid: true }));
+    world.custom = { hull: 'armored', wings: 'twin', engine: 'fusion', decal: 'comet', weapon: 'railgun' };
+    world.customOwned = { hull: ['standard', 'armored'], wings: ['delta', 'twin'], engine: ['ion', 'fusion'], decal: ['star', 'comet'], weapon: ['pulse', 'spread', 'railgun'] };
     world.daily = { date: '2026-12-06', targetId: 'cinder', targetName: 'Cinder-10', reward: 120, done: true };
     world.triangulated = true;
     world.maxHeat = 85;

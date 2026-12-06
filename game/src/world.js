@@ -35,7 +35,14 @@ import {
   RESCUE_REWARD, RESCUE_FIRST_AT, RESCUE_RESPAWN, RESCUE_POD_LIFE,
   PET_NAME, PET_SCOOP_EVERY, TRADER, TRADER_RANGE,
   BLACK_MARKET_CARD_COST, BLACK_MARKET_ALLOY_COST,
+  // v9: ship combat — guns, pirates, shield, kill streaks, bounty board.
+  WEAPONS, BOUNTY_BOARD, SHIELD_MAX, SHIELD_RECHARGE,
+  SHIELD_RECHARGE_SHIELD_ROUTE, SHIELD_RECHARGE_DELAY,
+  PIRATE_SHOT_SPEED, PIRATE_SHOT_DAMAGE, PIRATE_SHOT_RANGE,
+  PIRATE_FIRE_EVERY, PIRATE_FLEE_HP, PIRATE_CHASE_RANGE,
+  KILL_STREAK_WINDOW, STREAK_BONUS_3, STREAK_BONUS_5,
 } from './config.js';
+import { weaponDef, weaponName, nearestCombatTarget, aimAngle, bountyProgress, bountiesDone, preyHitRadius } from './combat.js';
 import { shipScale, shipSizeValue, shipRadius, sizeTierName, weatherOf, weatherScanMult, preyDef, preyRadius, canEat, preyTooBig } from './prey.js';
 import { customHullBonus, customThrustMult, customFuelMult, customTurnMult, partsOwnedCount, partById, partOptions } from './custom.js';
 import { mulberry32, range } from './random.js';
@@ -163,6 +170,8 @@ export function scoreOf(world) {
     + (world.gatesUsed ?? 0) * 15 + (world.mined ?? 0) * 10
     + ((world.pet?.level ?? 1) - 1) * 25 + partsOwnedCount(world) * 40
     + (world.blackMarketDeals ?? 0) * 25
+    + (world.kills ?? 0) * 50 + (world.pirateKills ?? 0) * 75 // v9: combat pays
+    + (world.killStreakBest ?? 0) * 20 + bountiesDone(world) * 100
     + (world.phase === 'won' ? 1000 : 0);
 }
 
@@ -203,10 +212,15 @@ export function drawCards(world, n) {
   }
 }
 
-// Hull damage goes through block first: shields absorb, then the hull bleeds.
+// Hull damage goes through block first, then — for bullet hits only —
+// the shield (v9: a rechargeable energy shield that absorbs pirate fire
+// before the hull), then the hull bleeds. Rams, hazards (asteroids,
+// mines, flares, black holes, the pulsar, oxygen) and card duels hit the
+// hull directly: the shield stops projectiles, not collisions, and the
+// v4–v8 hazard and fightback tests pin those hull drops exactly.
 // Power routed to SHIELD halves damage outside card combat. Difficulty
 // scales all hull damage (EASY -25%, HARD +25%).
-export function damageHull(world, amount) {
+export function damageHull(world, amount, fromCombat = false) {
   if (world.powerRoute === 'SHIELD' && world.encounter === null) amount *= 0.5;
   amount *= techDamageMult(world); // SHIELD MESH tech: hull damage -25%
   amount *= diffDamageMult(world); // v7 difficulty: EASY 0.75, HARD 1.25
@@ -216,8 +230,16 @@ export function damageHull(world, amount) {
     world.block -= absorbed;
     left -= absorbed;
   }
+  if (fromCombat && left > 0 && (world.shield ?? 0) > 0) {
+    const absorbed = Math.min(world.shield, left);
+    world.shield -= absorbed;
+    left -= absorbed;
+    world.shieldTimer = 0; // the quiet-before-recharge clock restarts
+    if (absorbed > 0 && left <= 0) return 0; // the shield held: no hull, no flash
+  }
   if (left > 0) {
     world.ship.hull = Math.max(0, world.ship.hull - left);
+    world.shieldTimer = 0;
     spawnFlash(world, 'rgba(255,60,50,0.35)', 0.35);
     world.shake = Math.max(world.shake, 0.35);
   }
@@ -264,6 +286,10 @@ export function runSummary(world) {
     sizeTier: world.sizeTier ?? 0, // v8: growth tier reached
     bounties: world.bounties ?? 0,
     rescues: world.rescues ?? 0,
+    kills: world.kills ?? 0, // v9: ships destroyed by gunfire
+    pirateKills: world.pirateKills ?? 0,
+    killStreakBest: world.killStreakBest ?? 0,
+    weapon: weaponName(world),
     won: world.phase === 'won',
   };
 }
@@ -375,12 +401,24 @@ export function createWorld(seed = 1, best = null, dateStr = null) {
     traderNear: false, // set while the trader is in hailing range
     blackMarket: null, // { } while the black-market panel is open
     blackMarketDeals: 0, // black-market purchases made
-    custom: { hull: 'standard', wings: 'delta', engine: 'ion', decal: 'star' }, // fitted shipyard parts
-    customOwned: { hull: ['standard'], wings: ['delta'], engine: ['ion'], decal: ['star'] },
-    customSlot: 0, // shipyard slot being browsed (0-3)
+    custom: { hull: 'standard', wings: 'delta', engine: 'ion', decal: 'star', weapon: 'pulse' }, // fitted shipyard parts (v9: weapon is the fifth slot)
+    customOwned: { hull: ['standard'], wings: ['delta'], engine: ['ion'], decal: ['star'], weapon: ['pulse'] },
+    customSlot: 0, // shipyard slot being browsed (0-4)
     customOpen: false, // S opens the shipyard panel
     escapePod: false, // bought in the shipyard: one hull save
     escapePodUsed: false,
+    // v9 systems (all real, all visible in HUD/map/log):
+    bullets: [], // { x, y, vx, vy, dmg, pierce, life, range, from, hit } — live gunfire
+    fireCooldown: 0, // seconds until the gun can fire again
+    kills: 0, // ships destroyed by gunfire
+    pirateKills: 0, // pirates sunk (bounty board + medals)
+    killStreak: 0, // kills inside the current streak window
+    killStreakTimer: 0, // seconds left in the streak window
+    killStreakBest: 0, // best streak this run
+    shield: SHIELD_MAX, // energy shield: absorbs hull damage, recharges
+    shieldTimer: 99, // seconds since the shield last took a hit
+    bountyBoard: BOUNTY_BOARD.map((b) => ({ ...b, done: false, paid: false })), // standing contracts
+    spawnCount: 0, // prey spawns this run (every 3rd is a convoy)
     // Roguelike deck: 10 starter cards (+ unlocks from the best run so far),
     // shuffled by a seeded rng so a run is reproducible from its seed.
     cardRng: mulberry32((seed ^ 0x9e3779b9) >>> 0),
@@ -1666,7 +1704,7 @@ export function spawnPrey(world, kind, nearShip = false) {
     vx = Math.cos(va) * def.speed;
     vy = Math.sin(va) * def.speed;
   }
-  const prey = { kind, name: def.name, size: def.size, x, y, vx, vy, angle: Math.atan2(vy, vx), life: 0 };
+  const prey = { kind, name: def.name, size: def.size, x, y, vx, vy, angle: Math.atan2(vy, vx), life: 0, hp: def.hp ?? 30, maxHp: def.hp ?? 30, fireTimer: 0, fleeing: false };
   world.prey.push(prey);
   return prey;
 }
@@ -1712,8 +1750,16 @@ function stepPrey(world, dt, input) {
   if (world.preyTimer <= 0) {
     world.preyTimer = PREY_SPAWN_EVERY;
     if ((input?.thrust || speed > 50) && world.prey.length < PREY_MAX) {
+      // v9: busier skies — pirates join the traffic, and every third
+      // spawn is a three-shuttle convoy instead of a single ship.
       const roll = Math.random();
-      spawnPrey(world, roll < 0.5 ? 'shuttle' : roll < 0.8 ? 'freighter' : 'patrol');
+      const kind = roll < 0.38 ? 'shuttle' : roll < 0.6 ? 'freighter' : roll < 0.8 ? 'patrol' : 'pirate';
+      world.spawnCount = (world.spawnCount ?? 0) + 1;
+      if (world.spawnCount % 3 === 0) {
+        for (let i = 0; i < 3 && world.prey.length < PREY_MAX; i += 1) spawnPrey(world, 'shuttle');
+      } else {
+        spawnPrey(world, kind);
+      }
     }
   }
   const shipR = shipRadius(world);
@@ -1726,13 +1772,40 @@ function stepPrey(world, dt, input) {
       world.prey = world.prey.filter((p) => p !== prey);
       continue;
     }
+    // v9: pirate AI — chases the player inside range, shoots back every
+    // couple of seconds, and turns tail when its hull is nearly gone.
+    if (prey.kind === 'pirate') {
+      const dShip = Math.hypot(world.ship.x - prey.x, world.ship.y - prey.y);
+      if (prey.hp <= PIRATE_FLEE_HP) {
+        prey.fleeing = true;
+        const away = Math.atan2(prey.y - world.ship.y, prey.x - world.ship.x);
+        prey.vx = Math.cos(away) * preyDef('pirate').speed * 1.4;
+        prey.vy = Math.sin(away) * preyDef('pirate').speed * 1.4;
+      } else if (dShip < PIRATE_CHASE_RANGE) {
+        const toward = Math.atan2(world.ship.y - prey.y, world.ship.x - prey.x);
+        prey.vx = Math.cos(toward) * preyDef('pirate').speed;
+        prey.vy = Math.sin(toward) * preyDef('pirate').speed;
+        prey.fireTimer = (prey.fireTimer ?? 0) - dt;
+        if (prey.fireTimer <= 0 && dShip < PIRATE_SHOT_RANGE) {
+          prey.fireTimer = PIRATE_FIRE_EVERY;
+          const a = Math.atan2(world.ship.y - prey.y, world.ship.x - prey.x);
+          world.bullets.push({
+            x: prey.x, y: prey.y,
+            vx: Math.cos(a) * PIRATE_SHOT_SPEED, vy: Math.sin(a) * PIRATE_SHOT_SPEED,
+            dmg: PIRATE_SHOT_DAMAGE, pierce: false, life: 0, range: PIRATE_SHOT_RANGE,
+            from: 'pirate', hit: false,
+          });
+          spawnFloatText(world, prey.x, prey.y - 24, 'PIRATE FIRE', '#ff6b5e');
+        }
+      }
+    }
     const d = distance(world.ship.x, world.ship.y, prey.x, prey.y);
     if (d >= shipR + preyRadius(prey)) continue;
     const def = preyDef(prey.kind);
     if (def.hostile && !canEat(world, prey)) {
       // Rammed a patrol too early: it fights back and flees.
       world.prey = world.prey.filter((p) => p !== prey);
-      damageHull(world, PATROL_FIGHTBACK_DAMAGE);
+      damageHull(world, PATROL_FIGHTBACK_DAMAGE); // a ram, not a bullet: the shield does not stop it
       world.hitCooldown = 1.0;
       burst(world, prey.x, prey.y, '#ff6b5e', 16);
       addLog(world, 'A patrol fought back — the SS Lumen is too small to eat it yet');
@@ -1754,6 +1827,146 @@ function stepPrey(world, dt, input) {
       prey.vx = ((prey.x - world.ship.x) / (d || 1)) * 120;
       prey.vy = ((prey.y - world.ship.y) / (d || 1)) * 120;
     }
+  }
+}
+
+// --- v9: ship combat — fire the gun, fly the bullets, pay the kills ---
+export function canFire(world) {
+  return world.phase === 'playing' && world.fireCooldown <= 0
+    && world.encounter === null && world.draft === null && world.event === null
+    && world.anomaly === null && !world.customOpen && !world.logbookOpen
+    && !world.techOpen && !world.helpOpen && !world.cardsOpen
+    && world.blackMarket === null;
+}
+
+// Hold Shift (or tap the ATTACK button) to fire the fitted gun at the
+// nearest ship in range — or straight out the nose when nothing is near.
+// The gun costs no fuel, only its cooldown, so combat stays usable on a
+// long run. Enemy bullets (from pirates) are red; ours are gold.
+export function fireWeapon(world) {
+  if (!canFire(world)) return false;
+  const weapon = weaponDef(world.custom?.weapon || 'pulse');
+  world.fireCooldown = weapon.cooldown;
+  const angle = aimAngle(world);
+  const noseX = world.ship.x + Math.cos(world.ship.angle) * shipRadius(world);
+  const noseY = world.ship.y + Math.sin(world.ship.angle) * shipRadius(world);
+  for (let i = 0; i < weapon.pellets; i += 1) {
+    const spread = weapon.pellets > 1
+      ? (i - (weapon.pellets - 1) / 2) * weapon.spread
+      : 0;
+    const a = angle + spread;
+    world.bullets.push({
+      x: noseX, y: noseY,
+      vx: Math.cos(a) * weapon.speed, vy: Math.sin(a) * weapon.speed,
+      dmg: weapon.dmg, pierce: weapon.pierce, life: 0, range: weapon.range,
+      from: 'player', hit: false,
+    });
+  }
+  // Muzzle flash at the nose, a short ring, and a tick of the sound.
+  burst(world, noseX, noseY, '#ffd34d', 5);
+  return true;
+}
+
+function stepBullets(world, dt) {
+  const shipR = shipRadius(world);
+  for (const b of [...world.bullets]) {
+    b.life += dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    const flown = Math.hypot(b.vx, b.vy) * b.life;
+    if (b.life > 4 || flown > (b.range ?? 720) || Math.hypot(b.x, b.y) > 4500) {
+      world.bullets = world.bullets.filter((x) => x !== b);
+      continue;
+    }
+    if (b.from === 'player') {
+      for (const prey of [...world.prey]) {
+        if (b.hitPrey?.has(prey)) continue; // a piercing bullet never hits the same ship twice
+        if (Math.hypot(prey.x - b.x, prey.y - b.y) > preyHitRadius(prey)) continue;
+        (b.hitPrey ??= new Set()).add(prey);
+        damagePrey(world, prey, b.dmg);
+        if (!b.pierce) {
+          b.hit = true;
+          world.bullets = world.bullets.filter((x) => x !== b);
+        }
+        break;
+      }
+    } else {
+      // A pirate's shot: hits the player (or Pip, who is too small to hit).
+      if (Math.hypot(world.ship.x - b.x, world.ship.y - b.y) <= shipR + 4) {
+        world.bullets = world.bullets.filter((x) => x !== b);
+        damageHull(world, b.dmg, true); // v9: pirate fire is combat damage — the shield takes it first
+        burst(world, b.x, b.y, '#ff6b5e', 8);
+        spawnFloatText(world, world.ship.x, world.ship.y - 30, `-${b.dmg} HULL`, '#ff6b5e');
+      }
+    }
+  }
+  world.bullets = world.bullets.filter((b) => !b.hit && b.life <= 4);
+}
+
+// A bullet hit a prey ship: damage number, hit flash, a small shake, and
+// a kill — with loot, a streak step, and a bounty check — at 0 hp.
+export function damagePrey(world, prey, dmg) {
+  prey.hp = (prey.hp ?? preyDef(prey.kind).hp ?? 30) - dmg;
+  spawnFloatText(world, prey.x, prey.y - 18, `-${dmg}`, '#ffd34d');
+  burst(world, prey.x, prey.y, '#ffd34d', 6);
+  world.shake = Math.max(world.shake, 0.12);
+  if (prey.hp > 0) return false;
+  killPrey(world, prey);
+  return true;
+}
+
+function killPrey(world, prey) {
+  world.prey = world.prey.filter((p) => p !== prey);
+  const def = preyDef(prey.kind);
+  world.kills = (world.kills ?? 0) + 1;
+  if (prey.kind === 'pirate') world.pirateKills = (world.pirateKills ?? 0) + 1;
+  // Kill streak: each kill inside the window chains; ×3 and ×5 pay out.
+  world.killStreak = (world.killStreak ?? 0) + 1;
+  world.killStreakTimer = KILL_STREAK_WINDOW;
+  world.killStreakBest = Math.max(world.killStreakBest ?? 0, world.killStreak);
+  if (world.killStreak === 3) {
+    world.credits += STREAK_BONUS_3;
+    spawnFloatText(world, prey.x, prey.y - 36, `STREAK ×3 +${STREAK_BONUS_3} cr`, '#ffd34d');
+  }
+  if (world.killStreak === 5) {
+    world.credits += STREAK_BONUS_5;
+    spawnFloatText(world, prey.x, prey.y - 36, `STREAK ×5 +${STREAK_BONUS_5} cr`, '#ffd34d');
+  }
+  // Loot: the def's credits and resources, plus a 1-in-4 chance of an
+  // extra Echo fragment when the kill was a hostile ship.
+  world.credits += def.rewardCr;
+  for (const [res, n] of Object.entries(def.reward || {})) {
+    world.resources[res] = (world.resources[res] || 0) + n;
+  }
+  if (def.hostile && Math.random() < 0.25) {
+    world.fragments = Math.min(3, world.fragments + 1);
+    addLog(world, `Destroyed ${def.name} — salvaged an Echo fragment (${world.fragments}/3)`);
+  }
+  burst(world, prey.x, prey.y, '#ff9a3d', 22);
+  spawnRing(world, prey.x, prey.y, '#ff9a3d', 90);
+  spawnFloatText(world, prey.x, prey.y - 28, `+${def.rewardCr} cr`, '#f0d47a');
+  world.shake = Math.max(world.shake, 0.25);
+  addLog(world, `Destroyed ${def.name} (+${def.rewardCr} cr${prey.kind === 'pirate' ? ' · bounty +80 cr' : ''})`);
+  if (prey.kind === 'pirate') {
+    world.credits += def.bounty ?? 80;
+    world.bounties = (world.bounties ?? 0) + 1;
+    addGuildRep(world, 2); // the Guild likes dead pirates
+  }
+  checkBounties(world);
+}
+
+// The bounty board pays the moment a contract's target is met — no trip
+// back to the station needed, the log and a toast tell you it landed.
+export function checkBounties(world) {
+  for (const b of world.bountyBoard || []) {
+    if (b.paid) continue;
+    if (bountyProgress(world, b) < b.need) continue;
+    b.done = true;
+    b.paid = true;
+    world.credits += b.reward;
+    addGuildRep(world, 2);
+    addLog(world, `BOUNTY PAID — ${b.text}: +${b.reward} cr`);
+    showToast(world, `BOUNTY PAID: ${b.text} +${b.reward} cr`, 4);
   }
 }
 
@@ -2058,6 +2271,19 @@ export function stepWorld(world, input, dt) {
   stepDrones(world, dt);
   // v8 living system: prey ships to eat, warp gates, rescue pods, Pip, trader.
   stepPrey(world, dt, input);
+  stepBullets(world, dt); // v9: bullets fly, hit, and kill
+  // v9: the shield recharges after a few quiet seconds — faster when
+  // power is routed to SHIELD — and the kill-streak window ticks down.
+  world.fireCooldown = Math.max(0, world.fireCooldown - dt);
+  world.shieldTimer += dt;
+  if (world.shieldTimer > SHIELD_RECHARGE_DELAY && (world.shield ?? 0) < SHIELD_MAX) {
+    const rate = world.powerRoute === 'SHIELD' ? SHIELD_RECHARGE_SHIELD_ROUTE : SHIELD_RECHARGE;
+    world.shield = Math.min(SHIELD_MAX, (world.shield ?? 0) + rate * dt);
+  }
+  if (world.killStreakTimer > 0) {
+    world.killStreakTimer -= dt;
+    if (world.killStreakTimer <= 0) world.killStreak = 0;
+  }
   stepGates(world, dt);
   stepRescuePod(world, dt, input);
   stepPet(world, dt);

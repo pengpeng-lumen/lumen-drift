@@ -540,12 +540,15 @@ export const SIZE_TIERS = [
   { id: 'leviathan', name: 'LEVIATHAN', scale: 2.3, eatsToNext: 0, desc: 'The biggest thing in the Drift' },
 ];
 export const PREY_TYPES = [
-  { kind: 'shuttle', name: 'SHUTTLE', size: 1, speed: 55, rewardCr: 25, reward: { metal: 4 }, hostile: false },
-  { kind: 'freighter', name: 'FREIGHTER', size: 2, speed: 38, rewardCr: 45, reward: { metal: 8, alloy: 2 }, hostile: false },
-  { kind: 'patrol', name: 'PATROL', size: 3, speed: 80, rewardCr: 60, reward: { metal: 6, alloy: 4 }, hostile: true, bounty: 60 },
+  { kind: 'shuttle', name: 'SHUTTLE', size: 1, speed: 55, rewardCr: 25, reward: { metal: 4 }, hostile: false, hp: 10 },
+  { kind: 'freighter', name: 'FREIGHTER', size: 2, speed: 38, rewardCr: 45, reward: { metal: 8, alloy: 2 }, hostile: false, hp: 20 },
+  { kind: 'patrol', name: 'PATROL', size: 3, speed: 80, rewardCr: 60, reward: { metal: 6, alloy: 4 }, hostile: true, bounty: 60, hp: 30 },
+  // v9: pirates hunt the player — they chase, shoot back, and flee when
+  // their hull is nearly gone. Sinking one pays a bounty like a patrol.
+  { kind: 'pirate', name: 'PIRATE', size: 2, speed: 70, rewardCr: 50, reward: { metal: 4, alloy: 2 }, hostile: true, bounty: 80, hp: 25 },
 ];
-export const PREY_MAX = 3;
-export const PREY_SPAWN_EVERY = 14; // seconds between spawns while room
+export const PREY_MAX = 6; // v9: busier skies — up to six ships at once
+export const PREY_SPAWN_EVERY = 8; // v9: a new ship every 8 s while flying (was 14)
 export const EAT_FUEL_COST = 2; // fuel burned absorbing a ship
 export const EAT_HULL_GAIN = 4; // hull patched from the absorbed ship
 export const TIER_UP_BONUS = 50; // credits paid on growing a size tier
@@ -578,7 +581,7 @@ export const SHIP_PARTS = {
     { id: 'eye', name: 'CHART EYE', cost: 30, desc: 'The First Crew watches' },
   ],
 };
-export const SHIP_PART_SLOTS = ['hull', 'wings', 'engine', 'decal'];
+export const SHIP_PART_SLOTS = ['hull', 'wings', 'engine', 'decal', 'weapon'];
 export const ESCAPE_POD_COST = 150; // one-shot hull save, bought in the shipyard
 
 // --- v8 warp gates, rescue pods, pet, black market, weather ---
@@ -600,3 +603,45 @@ export const TRADER_RANGE = 150; // px to hail the black market
 export const BLACK_MARKET_CARD_COST = 80;
 export const BLACK_MARKET_ALLOY_COST = 50;
 export const WEATHERS = ['CLEAR', 'DUST', 'STORM'];
+
+// v9: the ATTACK button — big, bottom-right, thumb-reachable on a phone
+// (170×90 in 1280×720 view space), drawn by render.js, held by input.js,
+// decided by main.js before any click becomes a steering target.
+export const ATTACK_BUTTON = { x: 1100, y: 590, w: 170, h: 90 };
+
+// --- v9: ship combat — the ATTACK button / Shift fires bullets ---
+// Three guns, bought and fitted in the shipyard's fifth slot. The pulse
+// cannon is the factory gun; the spread cannon fires three pellets; the
+// railgun is slow, long-range, and punches through one ship. Damage is
+// per bullet; pellets split it. Range caps how far a bullet flies.
+export const WEAPONS = [
+  { id: 'pulse', name: 'PULSE CANNON', cost: 0, dmg: 10, cooldown: 0.35, speed: 560, pellets: 1, spread: 0, pierce: false, range: 720, desc: 'Factory gun — steady fire' },
+  { id: 'spread', name: 'SPREAD CANNON', cost: 120, dmg: 6, cooldown: 0.55, speed: 520, pellets: 3, spread: 0.28, pierce: false, range: 620, desc: '3 pellets per shot' },
+  { id: 'railgun', name: 'RAILGUN', cost: 200, dmg: 30, cooldown: 1.1, speed: 950, pellets: 1, spread: 0, pierce: true, range: 900, desc: 'Slow · pierces one ship' },
+];
+SHIP_PARTS.weapon = WEAPONS; // the shipyard's fifth slot sells guns
+// Enemy bullets (pirates only): slow, red, 4 hull damage a hit.
+export const PIRATE_SHOT_SPEED = 300;
+export const PIRATE_SHOT_DAMAGE = 4;
+export const PIRATE_SHOT_RANGE = 650; // px from the pirate that fired it
+export const PIRATE_FIRE_EVERY = 2.2; // seconds between pirate shots
+export const PIRATE_FLEE_HP = 8; // a pirate this hurt turns and runs
+export const PIRATE_CHASE_RANGE = 700; // pirates only hunt inside this
+// The shield: absorbs hull damage before the hull does, recharges after
+// a few quiet seconds, faster when power is routed to SHIELD.
+export const SHIELD_MAX = 25;
+export const SHIELD_RECHARGE = 3; // per second, after the quiet delay
+export const SHIELD_RECHARGE_SHIELD_ROUTE = 6; // per second on SHIELD route
+export const SHIELD_RECHARGE_DELAY = 4; // seconds of no damage to recharge
+// Kill streaks: kills inside a 6 s window chain; ×3 and ×5 pay bonuses.
+export const KILL_STREAK_WINDOW = 6;
+export const STREAK_BONUS_3 = 50;
+export const STREAK_BONUS_5 = 150;
+// The bounty board: three standing contracts at the station, tracked live
+// and paid the moment their target is met. No panel of their own — the
+// logbook shows them, the log pays them.
+export const BOUNTY_BOARD = [
+  { id: 'sink-pirates', text: 'Sink 3 pirates', kind: 'pirateKills', need: 3, reward: 150 },
+  { id: 'destroy-ships', text: 'Destroy 8 ships', kind: 'kills', need: 8, reward: 120 },
+  { id: 'streak-3', text: 'Kill streak ×3', kind: 'killStreakBest', need: 3, reward: 100 },
+];

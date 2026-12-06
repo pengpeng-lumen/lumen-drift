@@ -21,6 +21,11 @@ export const MEDALS = [
   { id: 'leviathan', name: 'LEVIATHAN', desc: 'Grow to the LEVIATHAN tier' },
   { id: 'bounty', name: 'BOUNTY', desc: 'Claim 3 patrol bounties' },
   { id: 'rescuer', name: 'RESCUER', desc: 'Rescue 3 stranded pilots' },
+  // v9 medals: gun kills, kill streaks, pirate hunting, the full arsenal.
+  { id: 'sharpshooter', name: 'SHARPSHOOTER', desc: 'Destroy 10 ships with the gun' },
+  { id: 'streak-5', name: 'HOT STREAK', desc: 'Reach a kill streak of ×5' },
+  { id: 'pirate-hunter', name: 'PIRATE HUNTER', desc: 'Sink 5 pirates' },
+  { id: 'arsenal', name: 'ARSENAL', desc: 'Own all 3 guns' },
 ];
 
 export function computeMedals(world) {
@@ -41,6 +46,11 @@ export function computeMedals(world) {
     leviathan: (world.sizeTier ?? 0) >= 4,
     bounty: (world.bounties ?? 0) >= 3,
     rescuer: (world.rescues ?? 0) >= 3,
+    // v9 combat medals.
+    sharpshooter: (world.kills ?? 0) >= 10,
+    'streak-5': (world.killStreakBest ?? 0) >= 5,
+    'pirate-hunter': (world.pirateKills ?? 0) >= 5,
+    arsenal: (world.customOwned?.weapon ?? []).length >= 3,
   };
   return MEDALS.map((m) => ({ ...m, done: !!done[m.id] }));
 }

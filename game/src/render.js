@@ -26,7 +26,10 @@ import {
   // v8: eat-to-grow, shipyard, warp gates, trader, black market.
   SIZE_TIERS, WARP_GATES, TRADER, SHIP_PARTS, SHIP_PART_SLOTS, ESCAPE_POD_COST,
   BLACK_MARKET_CARD_COST, BLACK_MARKET_ALLOY_COST, RESCUE_REWARD,
+  // v9: combat — the ATTACK button rect and the gun table.
+  ATTACK_BUTTON,
 } from './config.js';
+import { weaponName, nearestCombatTarget, preySoftened, bountyProgress, bountyBoardDefs, shieldMax } from './combat.js';
 import { shipScale, sizeTierName, preyDef, preyRadius, canEat } from './prey.js';
 import { customLine, partOptions, partById } from './custom.js';
 import { CARDS, RARITY_COLOR, cardById } from './cards.js';
@@ -2512,8 +2515,11 @@ function drawHud(ctx, world) {
 
   const fuelColor = world.ship.fuel < 25 ? '#ff6b5e' : '#7fd4ff';
   const hullColor = world.ship.hull < 30 ? '#ff6b5e' : '#8fe8dd';
-  bar(ctx, 940, 10, 150, 15, world.ship.fuel / fuelMax(world), fuelColor, 'FUEL', `${Math.round(world.ship.fuel)}/${fuelMax(world)}`);
-  bar(ctx, 940, 29, 150, 15, world.ship.hull / hullMax(world), hullColor, 'HULL', `${Math.round(world.ship.hull)}/${hullMax(world)}`);
+  const shieldColor = (world.shield ?? 0) < 8 ? '#ff6b5e' : '#c78bff';
+  bar(ctx, 940, 8, 150, 13, world.ship.fuel / fuelMax(world), fuelColor, 'FUEL', `${Math.round(world.ship.fuel)}/${fuelMax(world)}`);
+  bar(ctx, 940, 24, 150, 13, world.ship.hull / hullMax(world), hullColor, 'HULL', `${Math.round(world.ship.hull)}/${hullMax(world)}`);
+  // v9: the rechargeable shield sits under the hull bar.
+  bar(ctx, 940, 40, 150, 13, (world.shield ?? 0) / shieldMax(), shieldColor, 'SHLD', `${Math.round(world.shield ?? 0)}/${shieldMax()}`);
   ctx.fillStyle = '#c8d4ff';
   ctx.font = '13px monospace';
   ctx.textAlign = 'left';
@@ -2572,10 +2578,14 @@ function drawHud(ctx, world) {
   // Row 4: the v5 systems strip — streak, fragments, power route, relay,
   // beacons, and the moth-run state, all in one glance.
   // v8: the growth rule lives here too — size tier, ships eaten, bounties.
-  ctx.font = 'bold 12px monospace';
+  // v9: the gun lives here — weapon and kills. (The shield is NOT repeated
+  // here: its bar already sits in row 1, and the line ran past the right
+  // edge with it in. 11px keeps the worst case — LEVIATHAN + MOTH RUN
+  // CAUGHT +150cr — inside 1280px.)
+  ctx.font = 'bold 11px monospace';
   ctx.fillStyle = '#f0d47a';
   ctx.fillText(
-    `STREAK ×${world.streak}   FRAG ${world.fragments}/3   PWR ${world.powerRoute} (Y)   RELAY ${world.relay ? '★ ' + world.relay.name + ' +15cr/Sol' : '— (G to plant)'}   BEACONS ${world.beacons.length}/3 (J)   ${world.mothCaught ? '☄ MOTH RUN CAUGHT +150cr' : world.mothRun !== null ? '☄ MOTH RUN LIVE' : '☄ MOTH RUN —'}   SIZE ${sizeTierName(world)} · EATEN ${world.eaten} · BOUNTY ${world.bounties}`,
+    `STREAK ×${world.streak}   FRAG ${world.fragments}/3   PWR ${world.powerRoute} (Y)   RELAY ${world.relay ? '★ ' + world.relay.name + ' +15cr/Sol' : '— (G to plant)'}   BEACONS ${world.beacons.length}/3 (J)   ${world.mothCaught ? '☄ MOTH RUN CAUGHT +150cr' : world.mothRun !== null ? '☄ MOTH RUN LIVE' : '☄ MOTH RUN —'}   SIZE ${sizeTierName(world)} · EATEN ${world.eaten} · BOUNTY ${world.bounties}   GUN ${weaponName(world)} · KILLS ${world.kills ?? 0}`,
     14, 110,
   );
 
@@ -2592,7 +2602,7 @@ function drawHud(ctx, world) {
   ctx.fillText(guildText, r5x, 132);
   r5x += ctx.measureText(guildText).width + 24;
   ctx.fillStyle = '#e8eeff';
-  const r5mid = `TECH ${(world.techOwned || []).length}/6 · ${blueprintLine(world)} · DRONES ${world.droneFormation} ×${world.drones || 0} · MEDALS ${medalCount(world)}/16`;
+  const r5mid = `TECH ${(world.techOwned || []).length}/6 · ${blueprintLine(world)} · DRONES ${world.droneFormation} ×${world.drones || 0} · MEDALS ${medalCount(world)}/20`;
   ctx.fillText(r5mid, r5x, 132);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffb347';
@@ -2782,7 +2792,7 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD thrust · SPACE · E scan · M map · T market · G relay · J beacon · Y power · 1-5 card · H help · I tech · L log · O drones · Q refine · Z salvage · S shipyard · X drill';
+  let hint = 'WASD thrust · SPACE · E scan · SHIFT / ATTACK fire · M map · T market · G relay · J beacon · Y power · 1-5 card · H help · I tech · L log · O drones · Q refine · Z salvage · S shipyard · X drill';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
     hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}${world.prey?.length ? ' · a ship is near — ram it to eat it' : ''}`;
@@ -3434,7 +3444,7 @@ function drawHelpScreen(ctx, world) {
     'SYSTEMS — cards & drafts, crew & rooms, market & Guild standing, refinery,',
     'tech tree, blueprints, anomalies, colonies, beacons, MOTH RUN, difficulty,',
     'daily contract, liveries, oxygen & heat, triangulation, shipyard, warp gates,',
-    'rescues, Pip, black market, and 16 medals to earn.',
+    'rescues, Pip, black market, and 20 medals to earn.',
     '',
     'OXYGEN drains in flight, refills docked — at 0 the hull bleeds.',
     'HEAT rises near the sun, vents docked — past 92 the hull cooks.',
@@ -3581,17 +3591,32 @@ function drawLogbookPanel(ctx, world) {
     const need = world.needs?.[c.key];
     ctx.fillText(`${c.role} · ${need ? `${need.label} ${Math.round(need.value)}` : ''}`, fx + 14, fy + 12);
   });
-  // Right: the medals — twelve now, one line each.
+  // Right: the medals — twenty now, two name-only columns so they fit.
   const mx = px + 600;
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 14px monospace';
-  ctx.fillText(`MEDALS ${medalCount(world)}/12`, mx, py + 100);
+  ctx.fillText(`MEDALS ${medalCount(world)}/20`, mx, py + 100);
   ctx.font = '12px monospace';
   computeMedals(world).forEach((m, i) => {
-    const y = py + 126 + i * 30;
-    const line = `${m.done ? '✓' : '·'} ${m.name} — ${m.desc}`;
+    const col = i >= 10 ? 1 : 0;
+    const row = i % 10;
+    const y = py + 124 + row * 22;
     ctx.fillStyle = m.done ? '#f0d47a' : '#5d6a8a';
-    ctx.fillText(line.length > 46 ? line.slice(0, 43) + '…' : line, mx, y);
+    ctx.fillText(`${m.done ? '✓' : '·'} ${m.name}`, mx + col * 195, y);
+  });
+  // Right, below the medals: the bounty board — three standing contracts,
+  // live progress, paid the moment the target is met (v9).
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('BOUNTY BOARD', mx, py + 380);
+  ctx.font = '12px monospace';
+  bountyBoardDefs().forEach((b, i) => {
+    const entry = (world.bountyBoard || []).find((x) => x.id === b.id);
+    const prog = bountyProgress(world, b);
+    const done = entry?.done === true;
+    const line = `${done ? '✓ PAID' : '·'} ${b.text} ${prog}/${b.need} · +${b.reward} cr`;
+    ctx.fillStyle = done ? '#f0d47a' : '#dfe8ff';
+    ctx.fillText(line, mx, py + 404 + i * 22);
   });
   // Right, bottom: the daily contract and the ship's livery.
   ctx.fillStyle = '#8fe8dd';
@@ -3695,12 +3720,86 @@ function drawPrey(ctx, world, camX, camY, zoom) {
     ctx.arc(sx, sy, r + 7, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    const label = edible ? `${def.name} · EAT` : def.hostile ? `${def.name} · TOO BIG — FIGHTS BACK` : `${def.name} · TOO BIG`;
-    ctx.fillStyle = edible ? '#8fe8dd' : def.hostile ? '#ff6b5e' : '#f0d47a';
+    const label = prey.fleeing ? `${def.name} · FLEEING` // v9: shot pirates run
+      : edible ? `${def.name} · EAT`
+      : def.hostile && preySoftened(prey) ? `${def.name} · SOFTENED — EATABLE` // v9: the gun made it edible
+      : def.hostile ? `${def.name} · TOO BIG — FIGHTS BACK` : `${def.name} · TOO BIG`;
+    ctx.fillStyle = prey.fleeing ? '#8fe8dd' : edible ? '#8fe8dd' : def.hostile ? '#ff6b5e' : '#f0d47a';
     ctx.font = 'bold 11px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(label, sx, sy - r - 12);
+    // v9: a damaged ship shows its hull bar under the label.
+    if (prey.hp !== undefined && prey.maxHp !== undefined && prey.hp < prey.maxHp) {
+      const bw = Math.max(28, r * 2);
+      ctx.fillStyle = 'rgba(12, 14, 24, 0.8)';
+      ctx.fillRect(sx - bw / 2, sy + r + 6, bw, 5);
+      ctx.fillStyle = prey.hp / prey.maxHp > 0.5 ? '#ffd34d' : '#ff6b5e';
+      ctx.fillRect(sx - bw / 2, sy + r + 6, bw * Math.max(0, prey.hp / prey.maxHp), 5);
+    }
   }
+  // v9: the target reticle — a gold diamond on the ship the gun will hit.
+  const target = nearestCombatTarget(world);
+  if (target) {
+    const sx = (target.x - camX) * zoom + VIEW_W / 2;
+    const sy = (target.y - camY) * zoom + VIEW_H / 2;
+    if (sx >= -40 && sx <= VIEW_W + 40 && sy >= -40 && sy <= VIEW_H + 40) {
+      const r = preyRadius(target) * zoom + 12;
+      ctx.strokeStyle = 'rgba(255, 211, 77, 0.95)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r);
+      ctx.lineTo(sx + r * 0.35, sy - r * 0.35);
+      ctx.moveTo(sx + r, sy);
+      ctx.lineTo(sx + r * 0.35, sy + r * 0.35);
+      ctx.moveTo(sx, sy + r);
+      ctx.lineTo(sx - r * 0.35, sy + r * 0.35);
+      ctx.moveTo(sx - r, sy);
+      ctx.lineTo(sx - r * 0.35, sy - r * 0.35);
+      ctx.stroke();
+    }
+  }
+}
+
+// v9: bullets in flight — gold tracers from the player's gun, red ones
+// from pirates. A short line along the velocity, plus a bright head.
+function drawBullets(ctx, world, camX, camY, zoom) {
+  for (const b of world.bullets || []) {
+    const sx = (b.x - camX) * zoom + VIEW_W / 2;
+    const sy = (b.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -30 || sx > VIEW_W + 30 || sy < -30 || sy > VIEW_H + 30) continue;
+    const len = Math.hypot(b.vx, b.vy);
+    const tx = (b.vx / (len || 1)) * 14 * zoom;
+    const ty = (b.vy / (len || 1)) * 14 * zoom;
+    ctx.strokeStyle = b.from === 'pirate' ? '#ff6b5e' : '#ffd34d';
+    ctx.lineWidth = b.from === 'pirate' ? 2.5 : 3;
+    ctx.beginPath();
+    ctx.moveTo(sx - tx, sy - ty);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.fillStyle = b.from === 'pirate' ? '#ffb3ad' : '#fff3c4';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.5 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// v9: the ATTACK button — big, bottom-right, always visible in flight.
+// Gold when the gun is ready, dimmed while it cools down.
+function drawAttackButton(ctx, world) {
+  const ready = (world.fireCooldown ?? 0) <= 0;
+  const { x, y, w, h } = ATTACK_BUTTON;
+  ctx.fillStyle = ready ? 'rgba(255, 211, 77, 0.92)' : 'rgba(120, 110, 70, 0.85)';
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 2;
+  roundRect(ctx, x, y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#14161f';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('ATTACK', x + w / 2, y + h / 2 - 4);
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText(ready ? 'Shift / tap to fire' : 'recharging…', x + w / 2, y + h / 2 + 22);
 }
 
 function drawWarpGates(ctx, world, camX, camY, zoom) {
@@ -3943,6 +4042,7 @@ export function render(ctx, world, input) {
   drawMeteors(ctx, world, camX, camY, zoom);
   drawWarpGates(ctx, world, camX, camY, zoom);
   drawPrey(ctx, world, camX, camY, zoom);
+  drawBullets(ctx, world, camX, camY, zoom); // v9: live gunfire over the ships
   drawRescuePod(ctx, world, camX, camY, zoom);
   drawTrader(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
@@ -3964,7 +4064,7 @@ export function render(ctx, world, input) {
         `Scans ${world.stats.scans} · events ${world.stats.events} · drafts ${world.draftsDone} · asteroid hits ${world.stats.hits} · hull ${Math.round(world.ship.hull)}%`,
         `Relay: ${world.relay ? world.relay.name + ' · +15cr/Sol' : 'none planted'} · beacons ${world.beacons.length}/3 · streak ×${world.streak} · fragments ${world.fragments}/3 · MOTH RUN ${world.mothCaught ? 'CAUGHT +150cr' : '—'}`,
         `Deck: ${world.cards.deck.length + world.cards.hand.length + world.cards.discard.length + world.cards.exhaust.length} cards · played ${world.cards.played} · encounters won ${world.cards.encountersWon} · best run score ${world.bestRun ? world.bestRun.score : scoreOf(world)}`,
-        `Grew to ${sizeTierName(world)} · ate ${world.eaten} · bounties ${world.bounties} · rescues ${world.rescues} · warps ${world.gatesUsed}`,
+        `Grew to ${sizeTierName(world)} · ate ${world.eaten} · kills ${world.kills ?? 0} (streak best ×${world.killStreakBest ?? 0}) · bounties ${world.bounties} · rescues ${world.rescues} · warps ${world.gatesUsed}`,
         'Press R to fly again',
       ], '#f0d47a');
     } else {
@@ -3985,6 +4085,8 @@ export function render(ctx, world, input) {
   // the logo, so they are skipped on title.
   if (world.phase !== 'title') {
     drawHud(ctx, world);
+    // v9: the ATTACK button rides bottom-right while flying.
+    if (world.phase === 'playing') drawAttackButton(ctx, world);
     // Modal panels dim the whole screen: hide the log behind them (the
     // encounter already did this) so its text cannot bleed through.
     const modalOpen = world.encounter !== null || world.event !== null || world.draft !== null

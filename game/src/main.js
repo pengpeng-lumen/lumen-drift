@@ -6,13 +6,13 @@
 // Best-run record is kept in localStorage (title screen shows it); each run
 // is a fresh deck + map, and the record persists between runs.
 
-import { VIEW_H, VIEW_W, SHIP_PART_SLOTS } from './config.js';
+import { VIEW_H, VIEW_W, SHIP_PART_SLOTS, ATTACK_BUTTON } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery, toggleCustom, chooseCustomSlot, chooseCustomOption, buyEscapePod, mineAsteroid, nearTrader, openBlackMarket, chooseBlackMarket } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery, toggleCustom, chooseCustomSlot, chooseCustomOption, buyEscapePod, mineAsteroid, nearTrader, openBlackMarket, chooseBlackMarket, fireWeapon } from './world.js';
 import { setDifficulty } from './difficulty.js';
-import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
+import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, playShoot, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
 const seed = Number(params.get('seed') ?? '1') || 1;
@@ -279,7 +279,14 @@ function frame(now) {
     if (startScan(world)) playDiscovery();
   }
   if (input.clickX !== null && input.clickY !== null && world.phase === 'playing') {
-    world.mouseTarget = screenToWorld(input.clickX, input.clickY);
+    // v9: a tap on the ATTACK button fires the gun — it never steers the
+    // ship. Every other tap sets an auto-pilot target as before.
+    if (input.clickX >= ATTACK_BUTTON.x && input.clickX <= ATTACK_BUTTON.x + ATTACK_BUTTON.w
+      && input.clickY >= ATTACK_BUTTON.y && input.clickY <= ATTACK_BUTTON.y + ATTACK_BUTTON.h) {
+      if (fireWeapon(world)) playShoot();
+    } else {
+      world.mouseTarget = screenToWorld(input.clickX, input.clickY);
+    }
     input.clickX = null;
     input.clickY = null;
   } else {
@@ -307,6 +314,10 @@ function frame(now) {
   }
 
   const wasScanning = world.scan !== null;
+  // v9: hold Shift or the ATTACK button to keep firing the gun.
+  if ((input.fireHeld || input.attackHeld) && world.phase === 'playing') {
+    if (fireWeapon(world)) playShoot();
+  }
   stepWorld(world, held, dt);
 
   // Sounds on state changes (edges only).
@@ -361,7 +372,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-7.0.0',
+  version: 'lumen-drift-9.0.0',
 };
 
 requestAnimationFrame(frame);

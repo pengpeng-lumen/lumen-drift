@@ -122,6 +122,12 @@ export function playHit() {
   tone(90, 0.25, 'square', 0.09);
 }
 
+// v9: the gun's laser zap — a short descending square tone.
+export function playShoot() {
+  tone(880, 0.12, 'square', 0.05);
+  tone(440, 0.1, 'square', 0.04, 0.03);
+}
+
 export function playWin() {
   tone(523, 0.15, 'sine', 0.08);
   tone(659, 0.15, 'sine', 0.08, 0.12);

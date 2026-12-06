@@ -34,11 +34,15 @@ export function preyRadius(prey) {
 }
 
 // Can the player's ship eat this prey right now? Non-hostile prey is
-// edible at equal size; a hostile patrol only when the player outgrows it.
+// edible at equal size; a hostile patrol only when the player outgrows it
+// — or when the gun has shot its hull half away (v9: soften it, then eat).
 export function canEat(world, prey) {
   const def = preyDef(prey.kind);
   const size = shipSizeValue(world);
-  if (def.hostile) return size > def.size;
+  if (def.hostile) {
+    if (size > def.size) return true;
+    return prey.hp !== undefined && prey.hp <= (def.hp ?? 30) / 2;
+  }
   return size >= def.size;
 }
 
