@@ -21,6 +21,7 @@ import {
   FLARE_SHIELD_RANGE, FLARE_WARN_TIME, MARKET_BASE, MINE_COUNT,
   MINE_DAMAGE, MINE_TRIGGER_RANGE, RESOURCES,
   FUEL_BRAKE_DRAIN, FUEL_MAX, FUEL_THRUST_DRAIN,
+  ANOMALIES, BLUEPRINTS, DISCOVERY_EPITHETS, DRONE_FORMATIONS, WRECKS,
   HULL_MAX, MISSION_DEADLINE, PLANETS, REFUEL_RATE, REPAIR_RATE,
   SCAN_FUEL_COST, SCAN_RANGE_PAD, SCAN_TIME, SOL_SECONDS,
   SHIP_DRAG, SHIP_MAX_SPEED, SHIP_RADIUS, SHIP_THRUST, SHIP_TURN,
@@ -32,6 +33,15 @@ import {
   CARDS, STARTING_DECK, UNLOCKS, cardById, collectionCounts,
   synergyBonus, upgradedPower,
 } from './cards.js';
+import { colonyIncome, tickColony } from './colony.js';
+import { refineAtStation as refineModule } from './refinery.js';
+import {
+  buyTech as buyTechModule, techDamageMult, techDiscoveryBonus,
+  techScanMult, techSellMult, techThrustMult, techXpBonus,
+} from './tech.js';
+import { addGuildRep, guildSellMult } from './guild.js';
+import { salvageWreck as salvageModule } from './salvage.js';
+import { computeMedals, medalCount } from './logbook.js';
 
 export const PHASES = ['title', 'playing', 'map', 'paused', 'won', 'lost'];
 
@@ -39,19 +49,22 @@ export function fuelMax(world) {
   return FUEL_MAX + 25 * (world.upgrades.tank || 0) + 15 * (world.mods?.fuel || 0);
 }
 export function hullMax(world) {
-  return HULL_MAX + 25 * (world.upgrades.hull || 0) + 15 * (world.mods?.hull || 0);
+  return HULL_MAX + 25 * (world.upgrades.hull || 0) + 15 * (world.mods?.hull || 0)
+    + ((world.blueprints || []).includes('reinforced-hull') ? 20 : 0);
 }
 export function scanTime(world) {
   let t = SCAN_TIME * Math.pow(0.8, world.upgrades.scanner || 0)
     * Math.pow(0.9, crewLevel(world, 'ilya') * moodMult(world, 'ilya'))
-    * Math.pow(0.85, world.mods?.scan || 0);
+    * Math.pow(0.85, world.mods?.scan || 0)
+    * techScanMult(world);
   if (roomDoubled(world, 'lab', 'ilya')) t *= 0.9;
   if (world.powerRoute === 'SCANNER') t *= 0.85; // power routed to the scanner
   return t;
 }
 export function thrustPower(world) {
   let p = SHIP_THRUST * (1 + 0.15 * (world.upgrades.engine || 0))
-    * (1 + 0.1 * (world.mods?.thrust || 0));
+    * (1 + 0.1 * (world.mods?.thrust || 0))
+    * techThrustMult(world);
   if (roomDoubled(world, 'workshop', 'bex')) p *= 1.15;
   if (world.powerRoute === 'ENGINE') p *= 1.12; // power routed to the engines
   return p;
@@ -65,12 +78,15 @@ export function crewLevel(world, key) {
 export function crewLevelTotal(world) {
   return crewLevel(world, 'ilya') + crewLevel(world, 'bex') + crewLevel(world, 'mara');
 }
-// Market price for one unit of a resource this sol: drifts +/-30% by sol.
+// Market price for one unit of a resource this sol: drifts +/-30% by sol,
+// plus the Guild standing bonus, the Cargo Racks tech, and the best-price
+// boost from the last surveyed world's economy (per-world prices).
 export function marketPrice(world, key) {
   const sol = solOf(world);
   const drift = 1 + 0.3 * Math.sin(sol * 1.7 + key.length * 2.3);
   const cargoBonus = 1 + 0.15 * (world.upgrades.cargo || 0);
-  return Math.max(1, Math.round(MARKET_BASE[key] * drift * cargoBonus));
+  const boost = world.priceBoost?.key === key ? world.priceBoost.mult : 1;
+  return Math.max(1, Math.round(MARKET_BASE[key] * drift * cargoBonus * techSellMult(world) * guildSellMult(world) * boost));
 }
 export function upgradeCost(world, def, level) {
   const bexOff = 1 - 0.1 * crewLevel(world, 'bex');
@@ -78,7 +94,8 @@ export function upgradeCost(world, def, level) {
 }
 export function scanRange(world) {
   return SCAN_RANGE_PAD * (1 + 0.2 * (world.upgrades.lens || 0))
-    * (1 + 0.2 * (world.mods?.range || 0));
+    * (1 + 0.2 * (world.mods?.range || 0))
+    * ((world.blueprints || []).includes('survey-array') ? 1.15 : 1);
 }
 // Crew mood: 0 low, 1 steady, 2 bright. Driven by hull, fuel and rest.
 export function crewMood(world, key) {
@@ -94,7 +111,10 @@ export function moodCause(world) {
 }
 export function moodMult(world, key) {
   const m = crewMood(world, key);
-  return m === 0 ? 0.5 : m === 2 ? 1.5 : 1;
+  let mult = m === 0 ? 0.5 : m === 2 ? 1.5 : 1;
+  // Crew needs (Space Haven-style): a need under 30 halves the bonus.
+  if ((world.needs?.[key]?.value ?? 100) < 30) mult *= 0.5;
+  return mult;
 }
 // Station rooms: Dock (tank+hull), Lab (scanner+lens), Workshop (engine+cargo),
 // Medbay (crew rest). Room level = highest upgrade level inside it.
@@ -118,7 +138,10 @@ export function scoreOf(world) {
     + (world.scannables?.filter((b) => b.surveyed).length ?? 0) * 100
     + (world.cards?.played ?? 0) * 10 + (world.cards?.encountersWon ?? 0) * 200
     + (world.cards?.deck.length ?? 0) * 5
-    + (world.relay ? 200 : 0) + (world.beacons?.length ?? 0) * 50
+    + (world.relay ? 200 : 0) + (world.colony?.level ?? 0) * 100
+    + (world.blueprints?.length ?? 0) * 100 + (world.techOwned?.length ?? 0) * 75
+    + (world.guildRep ?? 0) + medalCount(world) * 50
+    + (world.beacons?.length ?? 0) * 50
     + (world.mothCaught ? 150 : 0) + (world.streak ?? 0) * 5
     + (world.phase === 'won' ? 1000 : 0);
 }
@@ -164,6 +187,7 @@ export function drawCards(world, n) {
 // Power routed to SHIELD halves damage outside card combat.
 export function damageHull(world, amount) {
   if (world.powerRoute === 'SHIELD' && world.encounter === null) amount *= 0.5;
+  amount *= techDamageMult(world); // SHIELD MESH tech: hull damage -25%
   let left = amount;
   if (world.block > 0) {
     const absorbed = Math.min(world.block, left);
@@ -247,6 +271,26 @@ export function createWorld(seed = 1, best = null) {
     dockedFlag: false, // true while the ship sits docked (streak resets once)
     mothRun: null, // { until } — timed chase of the Comet Moth
     mothCaught: false, // the Moth was caught inside its window this run
+    // v6 systems (all real, all visible in HUD/map/log):
+    helpOpen: false, // H opens the How-to-Play screen from the title
+    techOpen: false, // I opens the tech tree panel at the station
+    logbookOpen: false, // L opens the captain's logbook + medals
+    anomaly: null, // { def } while an anomaly card is open
+    anomaliesDone: [], // anomaly ids already resolved this run
+    colony: null, // { planetId, name, level, plantedSol, lastPaidSol }
+    refineIndex: 0, // refinery rotation (Q cycles recipes)
+    techOwned: [], // tech node ids bought this run
+    guildRep: 10, // Charters' Guild standing (0-100)
+    priceBoost: null, // { key, planet, mult } — best per-world price
+    droneFormation: 'WEDGE', // O cycles WEDGE -> RING -> LINE
+    needs: { // crew needs: drain 2/Sol, docking restores them
+      ilya: { label: 'Rest', value: 100 },
+      bex: { label: 'Rations', value: 100 },
+      mara: { label: 'Rest', value: 100 },
+    },
+    lastSol: 1,
+    wrecks: WRECKS.map((w) => ({ ...w, salvaged: false })),
+    blueprints: [], // blueprint module ids salvaged from wrecks
     zoomOverride: 1, // staged screenshots frame a huge planet up close
     outpost: null, // legacy alias: kept for the relay (see plantRelay)
     bestRun: best,
@@ -509,6 +553,25 @@ export function chooseEvent(world, choiceIndex) {
   return true;
 }
 
+// Resolve an open anomaly card: study pays discoveries, bypass is safe.
+export function chooseAnomaly(world, choiceIndex) {
+  if (world.anomaly === null) return false;
+  const choice = world.anomaly.def.choices[choiceIndex];
+  if (!choice) return false;
+  if (choice.effect === 'study') {
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2);
+    spawnRing(world, world.ship.x, world.ship.y, '#8fe8dd', 130);
+  } else {
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 1);
+  }
+  world.stats.events += 1;
+  addLog(world, `${world.anomaly.def.title}: chose "${choice.label}" — ${choice.desc}`);
+  showToast(world, `${choice.label} — ${choice.desc}`, 3.5);
+  world.anomaly = null;
+  maybeOpenFragmentDraft(world); // fragments waited out the anomaly panel
+  return true;
+}
+
 export function buyUpgrade(world, index) {
   if (world.phase !== 'playing' || world.event !== null) return false;
   if (!nearStation(world)) {
@@ -566,6 +629,7 @@ export function sellResourceByKey(world, key) {
   const earned = amount * price;
   world.resources[key] = 0;
   world.credits += earned;
+  addGuildRep(world, 1); // selling to the Guild builds standing
   burst(world, world.station.x, world.station.y, '#f0d47a', 18);
   spawnFloatText(world, world.station.x, world.station.y - 60, `+${earned} cr`, '#f0d47a');
   addLog(world, `Sold ${amount} ${key.toUpperCase()} at ${price} cr — +${earned} cr`);
@@ -587,7 +651,7 @@ function finishScan(world) {
   // Survey streak: consecutive world surveys without docking pay extra.
   if (isWorld) world.streak += 1;
   const earBonus = world.mods.ear || 0;
-  world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2 + earBonus);
+  world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 2 + earBonus + techDiscoveryBonus(world));
   // Mara's botany: bio yields grow with her level and mood.
   const yield_ = { ...planet.yield };
   if ((yield_.bio ?? 0) > 0) {
@@ -604,7 +668,8 @@ function finishScan(world) {
   // a free card draft (opened at the end of this scan).
   let fragmentDraft = false;
   if (isWorld) {
-    world.fragments += 1;
+    // SALVAGE RIG blueprint: surveys bank one extra fragment.
+    world.fragments += 1 + ((world.blueprints || []).includes('salvage-rig') ? 1 : 0);
     if (world.fragments >= FRAGMENTS_PER_DRAFT) fragmentDraft = true;
   }
   const gains = formatYield(yield_);
@@ -641,10 +706,20 @@ function finishScan(world) {
     spawnFloatText(world, planet.x, planet.y - planet.size - 30, gains, '#8fe8dd');
     return;
   }
+  // Discovery naming (No Man's Sky-style): the first survey of a world
+  // names it, and its best resource becomes the best per-world price.
+  if (isWorld && !planet.discoveryName) {
+    planet.discoveryName = `${planet.name} \u201c${DISCOVERY_EPITHETS[(world.surveyedCount - 1) % DISCOVERY_EPITHETS.length]}\u201d`;
+    const topEntry = Object.entries(planet.yield).sort((a, b) => b[1] - a[1])[0];
+    if (topEntry && topEntry[1] > 0) {
+      world.priceBoost = { key: topEntry[0], planet: planet.name, mult: 1.8 };
+      addLog(world, `Best price: ${topEntry[0].toUpperCase()} pays \u00d71.8 at ${planet.name} — charted as ${planet.discoveryName}`);
+    }
+  }
   // Crew XP: the specialist for this world earns 1 (2 if Medbay is doubled).
   const spec = planet.crew;
   if (spec) {
-    const gain = roomDoubled(world, 'medbay', 'mara') ? 2 : 1;
+    const gain = (roomDoubled(world, 'medbay', 'mara') ? 2 : 1) + techXpBonus(world);
     const before = crewLevel(world, spec);
     world.crew[spec].xp += gain;
     if (crewLevel(world, spec) > before) {
@@ -658,14 +733,14 @@ function finishScan(world) {
     world.echoShards += 1;
     const clue = world.clues.find((c) => c.id === planet.id);
     if (clue) clue.solved = true;
-    addLog(world, `♪ ECHO ${world.echoShards}/9 recovered on ${planet.name} — +${earned} cr · ${gains}${streakTag}`);
+    addLog(world, `♪ ECHO ${world.echoShards}/9 recovered on ${planet.discoveryName || planet.name} — +${earned} cr · ${gains}${streakTag}`);
     addLog(world, `CLUE — ${planet.lore}`);
     showToast(world, `♪ ECHO ${world.echoShards}/9 — ${planet.name}`, 4);
     burst(world, planet.x, planet.y, '#f0d47a', 40);
     spawnFlash(world, 'rgba(240,212,122,0.30)', 0.5);
     spawnFloatText(world, planet.x, planet.y - planet.size - 50, '♪ ECHO FOUND', '#f0d47a');
   } else {
-    addLog(world, `Found ${planet.flavor} on ${planet.name} — +${earned} cr · ${gains}${streakTag}`);
+    addLog(world, `Found ${planet.flavor} on ${planet.discoveryName || planet.name} — +${earned} cr · ${gains}${streakTag}`);
     addLog(world, planet.lore);
     showToast(world, `${planet.name} surveyed — ${gains}`, 3.5);
   }
@@ -679,6 +754,16 @@ function finishScan(world) {
   // A survey recharges the deck: energy back to full, one fresh card.
   world.cards.energy = world.cards.energyMax;
   drawCards(world, 1);
+  // Anomaly cards (Stellaris-style): six worlds hide a strange signal.
+  // Opens alongside any draft/event that scan triggers; the choice routing
+  // in main.js answers the anomaly first, then the draft or event under it.
+  const anomalyDef = isWorld ? ANOMALIES.find((a) => a.planetId === planet.id) : null;
+  if (anomalyDef && !world.anomaliesDone.includes(anomalyDef.id) && world.surveyedCount >= 2) {
+    world.anomaliesDone.push(anomalyDef.id);
+    world.anomaly = { def: anomalyDef };
+    addLog(world, `ANOMALY — ${anomalyDef.title} on ${planet.name}`);
+    showToast(world, `ANOMALY — ${anomalyDef.title} · press 1 or 2`, 4);
+  }
   maybeTriggerEvent(world);
   maybeTriggerEncounter(world);
   if (world.encounter === null) maybeTriggerDraft(world);
@@ -691,7 +776,12 @@ export function checkJobs(world) {
   for (const job of world.jobs) {
     if (job.done) continue;
     let done = false;
-    if (job.id === 'ferry') {
+    if (job.dest) {
+      // Ferry jobs (Endless Sky-style): passenger delivered when the
+      // destination world is surveyed before the deadline.
+      const dest = world.planets.find((p) => p.id === job.dest);
+      done = dest?.surveyed === true && solOf(world) <= (job.deadline ?? 48);
+    } else if (job.id === 'ferry') {
       const h = world.planets.find((p) => p.id === 'halcyon');
       done = h?.surveyed === true;
     } else if (job.id === 'salvage') {
@@ -702,6 +792,7 @@ export function checkJobs(world) {
     if (done) {
       job.done = true;
       world.credits += job.reward;
+      addGuildRep(world, job.dest ? 6 : 4); // the Guild notices good work
       burst(world, world.ship.x, world.ship.y, '#f0d47a', 30);
       spawnFloatText(world, world.ship.x, world.ship.y - 40, `JOB DONE +${job.reward} cr`, '#f0d47a');
       addLog(world, `JOB DONE — ${job.title} · +${job.reward} cr`);
@@ -737,7 +828,7 @@ function maybeOpenFragmentDraft(world) {
   if (world.fragments < FRAGMENTS_PER_DRAFT) return false;
   if (world.encounter !== null || world.event !== null || world.draft !== null) return false;
   if (!openDraft(world, world.surveyedCount)) return false;
-  world.fragments = 0;
+  world.fragments -= FRAGMENTS_PER_DRAFT; // banked extras carry over
   addLog(world, `CHART FRAGMENTS 3/3 — the fragments fit together · draft a card!`);
   showToast(world, 'CHART FRAGMENTS 3/3 — draft a card!', 3.5);
   return true;
@@ -1019,7 +1110,8 @@ export function fleeEncounter(world) {
   const name = world.encounter.def.name;
   world.ship.hull = Math.max(1, world.ship.hull - 6);
   world.ship.fuel = Math.max(0, world.ship.fuel - 10);
-  addLog(world, `Fled from ${name} — hull -6 · fuel -10`);
+  addGuildRep(world, -3); // fleeing costs standing with the Guild
+  addLog(world, `Fled from ${name} — hull -6 · fuel -10 · Guild rep -3`);
   showToast(world, `Fled from ${name}`, 3);
   world.encounter = null;
   world.block = 0;
@@ -1078,6 +1170,70 @@ export function upgradeCardAtStation(world) {
   world.credits -= CARD_SMITH_UPGRADE_COST;
   addLog(world, `Card smith upgraded ${cardById(entry.cardId).name} to + — -${CARD_SMITH_UPGRADE_COST} cr`);
   showToast(world, `Upgraded ${cardById(entry.cardId).name} to +`, 3);
+  return true;
+}
+
+// --- v6 screens & actions (toggles and wrappers with logging) ---
+export function toggleHelp(world) {
+  world.helpOpen = !world.helpOpen;
+  return true;
+}
+export function toggleTech(world) {
+  if (world.phase !== 'playing') return false;
+  world.techOpen = !world.techOpen;
+  if (world.techOpen) { world.logbookOpen = false; world.marketOpen = false; }
+  return true;
+}
+export function toggleLogbook(world) {
+  if (world.phase !== 'playing' && world.phase !== 'title') return false;
+  world.logbookOpen = !world.logbookOpen;
+  if (world.logbookOpen) world.techOpen = false;
+  return true;
+}
+export function cycleFormation(world) {
+  if (world.phase !== 'playing') return false;
+  const i = DRONE_FORMATIONS.indexOf(world.droneFormation);
+  world.droneFormation = DRONE_FORMATIONS[(i + 1) % DRONE_FORMATIONS.length];
+  addLog(world, `Drones re-formed: ${world.droneFormation} formation`);
+  showToast(world, `Drones — ${world.droneFormation} formation`, 2.5);
+  return true;
+}
+export function refine(world) {
+  if (world.phase !== 'playing' || !nearStation(world)) {
+    showToast(world, 'Dock at the home station to use the refinery');
+    return false;
+  }
+  const recipe = refineModule(world);
+  if (!recipe) {
+    showToast(world, 'Refinery: nothing to refine — hold the inputs for a recipe');
+    return false;
+  }
+  const made = recipe.out ? Object.entries(recipe.out).map(([k, v]) => `+${v} ${k.toUpperCase()}`).join(' · ') : `+${recipe.outFuel} fuel`;
+  addLog(world, `Refinery: ${recipe.name} → ${made}`);
+  showToast(world, `Refined: ${recipe.name} → ${made}`, 3);
+  addGuildRep(world, 1);
+  return true;
+}
+export function salvage(world) {
+  const bp = salvageModule(world);
+  if (!bp) {
+    showToast(world, 'No wreck in range — fly close to a wreck site (see the map)');
+    return false;
+  }
+  addLog(world, `Salvaged a wreck — blueprint recovered: ${bp.name} (${bp.desc})`);
+  showToast(world, `Blueprint recovered: ${bp.name} — ${bp.desc}`, 4);
+  burst(world, world.ship.x, world.ship.y, '#f0d47a', 24);
+  return true;
+}
+export function buyTechNode(world, index) {
+  const node = buyTechModule(world, index);
+  if (!node) {
+    showToast(world, 'Tech: cannot buy that node — check credits and resources');
+    return false;
+  }
+  addLog(world, `Tech researched: ${node.name} — ${node.desc}`);
+  showToast(world, `Tech: ${node.name} installed — ${node.desc}`, 3.5);
+  burst(world, world.station.x, world.station.y, '#8fe8dd', 20);
   return true;
 }
 
@@ -1346,9 +1502,20 @@ export function stepWorld(world, input, dt) {
   if (world.event !== null) return; // event choice panel: the world waits
   if (world.draft !== null) return; // card draft: the world waits
   if (world.encounter !== null) return; // card combat: the world waits
+  if (world.anomaly !== null) return; // anomaly card: the world waits
   if (world.cardsOpen) return; // card collection view: the world waits
+  if (world.techOpen || world.logbookOpen || world.helpOpen) return; // panels pause the world
   dt = Math.min(dt, 0.05);
   world.time += dt;
+  // Sol change: crew needs drain 2 per Sol (docking restores them below).
+  const solNow = solOf(world);
+  if (solNow !== world.lastSol) {
+    const elapsed = Math.max(0, solNow - world.lastSol);
+    world.lastSol = solNow;
+    for (const k of Object.keys(world.needs)) {
+      world.needs[k].value = Math.max(0, world.needs[k].value - 2 * elapsed);
+    }
+  }
 
   for (const p of world.planets) {
     p.angle += (14 / p.orbit) * dt;
@@ -1376,12 +1543,13 @@ export function stepWorld(world, input, dt) {
   stepFlare(world, dt);
   stepMines(world, dt);
   stepDrones(world, dt);
-  // Chart Relay trickle: +15 cr every new Sol while the relay stands.
-  if (world.relay !== null && solOf(world) > world.relayLastSol) {
+  // Chart Relay colony: grows a level every 2 sols (max 3) and pays
+  // 15 cr per level every new Sol while the relay stands.
+  const colonyTick = tickColony(world, solOf(world));
+  if (colonyTick) {
     world.relayLastSol = solOf(world);
-    world.credits += RELAY_TRICKLE;
-    spawnFloatText(world, world.ship.x, world.ship.y - 40, `RELAY +${RELAY_TRICKLE} cr`, '#f0d47a');
-    addLog(world, `CHART RELAY on ${world.relay.name} paid out — +${RELAY_TRICKLE} cr`);
+    spawnFloatText(world, world.ship.x, world.ship.y - 40, `COLONY +${colonyTick.paid} cr`, '#f0d47a');
+    addLog(world, `COLONY on ${colonyTick.name} paid out — +${colonyTick.paid} cr${colonyTick.leveled ? ' · grew to Lv' + colonyTick.level : ''}`);
   }
   // MOTH RUN expiry: the comet slips away when the window closes.
   if (world.mothRun !== null && world.time > world.mothRun.until) {
@@ -1407,6 +1575,10 @@ export function stepWorld(world, input, dt) {
   }
 
   if (nearStation(world)) {
+    // Docking restores crew needs (Space Haven-style): rest and rations.
+    for (const k of Object.keys(world.needs)) {
+      world.needs[k].value = Math.min(100, world.needs[k].value + 5 * dt);
+    }
     // Docking resets the survey streak (once per arrival).
     if (!world.dockedFlag) {
       world.dockedFlag = true;

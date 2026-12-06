@@ -21,6 +21,12 @@ export function createInput(canvas) {
     relayPressed: false, // G plants the Chart Relay on a surveyed world
     beaconPressed: false, // J drops a named beacon at the ship
     routePressed: false, // Y cycles power routing ENGINE/SHIELD/SCANNER
+    helpPressed: false, // H opens How to Play from the title screen
+    techPressed: false, // I opens the tech tree panel
+    logbookPressed: false, // L opens the captain's logbook + medals
+    formationPressed: false, // O cycles drone formations
+    refineryPressed: false, // Q refines at the station
+    salvagePressed: false, // Z salvages the nearest wreck
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -54,6 +60,12 @@ export function createInput(canvas) {
     if (event.code === 'KeyG') input.relayPressed = true;
     if (event.code === 'KeyJ') input.beaconPressed = true;
     if (event.code === 'KeyY') input.routePressed = true;
+    if (event.code === 'KeyH') input.helpPressed = true;
+    if (event.code === 'KeyI') input.techPressed = true;
+    if (event.code === 'KeyL') input.logbookPressed = true;
+    if (event.code === 'KeyO') input.formationPressed = true;
+    if (event.code === 'KeyQ') input.refineryPressed = true;
+    if (event.code === 'KeyZ') input.salvagePressed = true;
     if (event.code === 'Digit0') input.fleePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
@@ -109,6 +121,12 @@ export function consumePresses(input) {
     relay: input.relayPressed,
     beacon: input.beaconPressed,
     route: input.routePressed,
+    help: input.helpPressed,
+    tech: input.techPressed,
+    logbook: input.logbookPressed,
+    formation: input.formationPressed,
+    refinery: input.refineryPressed,
+    salvage: input.salvagePressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -129,5 +147,11 @@ export function consumePresses(input) {
   input.relayPressed = false;
   input.beaconPressed = false;
   input.routePressed = false;
+  input.helpPressed = false;
+  input.techPressed = false;
+  input.logbookPressed = false;
+  input.formationPressed = false;
+  input.refineryPressed = false;
+  input.salvagePressed = false;
   return pressed;
 }

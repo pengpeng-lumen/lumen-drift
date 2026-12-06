@@ -70,7 +70,12 @@ function audio() {
       if (!AC) return null;
       ctx = new AC();
     }
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (ctx.state === 'suspended') {
+      // resume() returns a promise: catch it, or a rejected resume (e.g.
+      // the page navigating away mid-resume) surfaces as an unhandled
+      // rejection / console error in Firefox.
+      ctx.resume().catch(() => {});
+    }
     return ctx;
   } catch {
     return null;

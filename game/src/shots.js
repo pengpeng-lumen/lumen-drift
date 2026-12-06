@@ -49,7 +49,7 @@ function placeShipNear(world, planet, offsetX, offsetY) {
   world.ship.angle = Math.atan2(pos.y - world.ship.y, pos.x - world.ship.x);
 }
 
-export const SHOT_NAMES = ['cover', 'map', 'cards', 'win'];
+export const SHOT_NAMES = ['cover', 'map', 'cards', 'win', 'title'];
 
 export function stageShot(world, name) {
   // All shots run in the playing phase (except win) with the clock frozen by
@@ -62,6 +62,13 @@ export function stageShot(world, name) {
   world.comet.angle = 2.7;
   world.comet.x = Math.cos(2.7) * 2920;
   world.comet.y = Math.sin(2.7) * 2920;
+
+  if (name === 'title') {
+    // Verification-only shot (not in shots.json): the title screen must
+    // show the logo scene with the tutorial tucked behind H / HOW TO PLAY.
+    world.phase = 'title';
+    return true;
+  }
 
   if (name === 'cover') {
     // v5 cover: the camera zooms in on Ossa-7, our amber gas giant — it fills
@@ -85,6 +92,15 @@ export function stageShot(world, name) {
     // streak x6, power on SHIELD, and the MOTH RUN chase live (60s left).
     world.relay = { planetId: 'ossa', name: 'Ossa-7' };
     world.outpost = world.relay;
+    // v6 systems, staged: the relay grew into a Lv2 colony, two tech nodes
+    // researched, one blueprint salvaged, Guild standing 42, RING formation.
+    world.colony = { planetId: 'ossa', name: 'Ossa-7', level: 2, plantedSol: 5, lastPaidSol: 6 };
+    world.techOwned = ['deep-scan', 'ion-drive'];
+    world.guildRep = 42;
+    world.blueprints = ['salvage-rig'];
+    world.droneFormation = 'RING';
+    world.priceBoost = { key: 'crystal', planet: 'Vela-3', mult: 1.8 };
+    world.wrecks[0].salvaged = true;
     world.fragments = 2;
     world.streak = 6;
     world.powerRoute = 'SHIELD';
@@ -122,6 +138,12 @@ export function stageShot(world, name) {
     // v5 on the map: relay lit on Ossa-7, two named beacons, fragments 1/3.
     world.relay = { planetId: 'ossa', name: 'Ossa-7' };
     world.outpost = world.relay;
+    // v6 on the map: Lv2 colony, two tech nodes, one blueprint, Guild 42.
+    world.colony = { planetId: 'ossa', name: 'Ossa-7', level: 2, plantedSol: 5, lastPaidSol: 6 };
+    world.techOwned = ['deep-scan', 'ion-drive'];
+    world.guildRep = 42;
+    world.blueprints = ['salvage-rig'];
+    world.wrecks[0].salvaged = true;
     const ossaM = findPlanet(world, 'ossa');
     world.beacons = [
       { x: ossaM.x - 300, y: ossaM.y + 260, name: 'WAYPOINT' },
@@ -189,6 +211,11 @@ export function stageShot(world, name) {
     world.mothCaught = true;
     world.relay = { planetId: 'ossa', name: 'Ossa-7' };
     world.outpost = world.relay;
+    // v6 at the win: Lv3 colony, every tech node, every blueprint, Guild 78.
+    world.colony = { planetId: 'ossa', name: 'Ossa-7', level: 3, plantedSol: 5, lastPaidSol: 22 };
+    world.techOwned = ['deep-scan', 'ion-drive', 'shield-mesh', 'cargo-racks', 'echo-array', 'field-medbay'];
+    world.guildRep = 78;
+    world.blueprints = ['salvage-rig', 'reinforced-hull', 'survey-array'];
     const ossaW = findPlanet(world, 'ossa');
     world.beacons = [
       { x: ossaW.x - 300, y: ossaW.y + 260, name: 'WAYPOINT' },

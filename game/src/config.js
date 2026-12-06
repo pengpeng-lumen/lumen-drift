@@ -99,6 +99,10 @@ export const JOBS = [
   { id: 'ferry', title: 'FERRY THE CHART-SCRIBE', desc: 'Survey Halcyon-12 · by Sol 20', reward: 80 },
   { id: 'salvage', title: 'SALVAGE 40 METAL', desc: 'Hold 40 metal · any Sol', reward: 60 },
   { id: 'outer', title: 'CHART THE OUTER RING', desc: 'Survey Brine-16, Fable-17, Hush-21 · by Sol 40', reward: 100 },
+  // v6 ferry jobs (Endless Sky-style): carry a passenger to one world
+  // before the deadline. dest/deadline are checked by checkJobs.
+  { id: 'ferry-ore', title: 'FERRY THE ORE INSPECTOR', desc: 'Carry the inspector to Keth-2 · by Sol 25', reward: 70, dest: 'keth', deadline: 25 },
+  { id: 'ferry-seed', title: 'FERRY THE SEED KEEPER', desc: 'Carry the keeper to Mire-11 · by Sol 35', reward: 90, dest: 'mire', deadline: 35 },
 ];
 
 // --- station market: sell resources while docked (T opens the market,
@@ -408,6 +412,54 @@ export const ENCOUNTER_HAND_SIZE = 5;
 export const ENCOUNTER_ENERGY = 3;
 export const CARD_SMITH_REMOVE_COST = 30;
 export const CARD_SMITH_UPGRADE_COST = 40;
+
+// --- v6 systems (all shallow, all real, all visible in HUD/code outline) ---
+// ANOMALIES (Stellaris-style): six worlds hide a strange signal; surveying
+// one opens a 2-choice anomaly card. Study pays discoveries, bypass is safe.
+// TECH TREE: six named nodes bought at the station (panel I, keys 1-6).
+// REFINERY: three 2-step recipes at the station (key Q). WRECKS: three dead
+// ships adrift, each holding one blueprint module (salvage with Z).
+// DRONE FORMATIONS (Homeworld-style): wedge / ring / line (key O).
+// CREW NEEDS (Space Haven-style): Rest / Rations drain per Sol, docking
+// restores them; a need under 30 halves that crew member's bonus.
+export const ANOMALIES = [
+  { id: 'signal-ice', planetId: 'vela', title: 'SIGNAL ICE', text: 'The ice on Vela-3 hums at a frequency no scanner can read. Something under the frost is broadcasting.', choices: [{ label: 'Study the signal', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'glass-choir', planetId: 'nym', title: 'GLASS CHOIR', text: 'The glass reefs of Nym-5 ring like struck bells when the ship passes. The notes spell a pattern.', choices: [{ label: 'Study the pattern', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'dust-vault', planetId: 'sable', title: 'DUST VAULT', text: 'Under Sable-9\'s dust seas, a vault door — First Crew markings, still sealed. The lock is listening.', choices: [{ label: 'Study the lock', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'black-spire', planetId: 'onyx', title: 'BLACK SPIRE', text: 'An obsidian spire on Onyx-14 reflects a star that is not in this sky. The reflection moves when you do not.', choices: [{ label: 'Study the reflection', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'golden-current', planetId: 'lumen', title: 'GOLDEN CURRENT', text: 'Lumen-15\'s shallows run gold against the tide — a current of light that points, very deliberately, outward.', choices: [{ label: 'Study the current', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'coal-heart', planetId: 'ember', title: 'COAL HEART', text: 'Deep in Ember-20\'s coal gardens something glows with a slow, patient heartbeat. It has been waiting forty years.', choices: [{ label: 'Study the heartbeat', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+];
+export const TECH_NODES = [
+  { id: 'deep-scan', name: 'DEEP SCANNER', desc: 'Scan 15% faster', cost: { cr: 60, data: 4 } },
+  { id: 'ion-drive', name: 'ION DRIVE', desc: 'Thrust +12%', cost: { cr: 60, metal: 4 } },
+  { id: 'shield-mesh', name: 'SHIELD MESH', desc: 'Hull damage -25%', cost: { cr: 70, alloy: 4 } },
+  { id: 'cargo-racks', name: 'CARGO RACKS', desc: 'Sell prices +15%', cost: { cr: 50, metal: 6 } },
+  { id: 'echo-array', name: 'ECHO ARRAY', desc: '+1 discovery per survey', cost: { cr: 80, data: 6 } },
+  { id: 'field-medbay', name: 'FIELD MEDBAY', desc: 'Crew earn +1 XP per survey', cost: { cr: 70, bio: 6 } },
+];
+export const REFINERY_RECIPES = [
+  { id: 'alloy', name: 'METAL → ALLOY', in: { metal: 4 }, out: { alloy: 2 } },
+  { id: 'data', name: 'CRYSTAL → DATA', in: { crystal: 3 }, out: { data: 2 } },
+  { id: 'biofuel', name: 'BIO → FUEL', in: { bio: 4 }, outFuel: 20 },
+];
+export const WRECKS = [
+  { id: 'wreck-1', name: 'WRECK — KESTREL', x: 1400, y: -900, blueprint: 'salvage-rig' },
+  { id: 'wreck-2', name: 'WRECK — MERIDIAN', x: -2100, y: 1200, blueprint: 'reinforced-hull' },
+  { id: 'wreck-3', name: 'WRECK — HALCYON DAWN', x: 900, y: 2400, blueprint: 'survey-array' },
+];
+export const BLUEPRINTS = [
+  { id: 'salvage-rig', name: 'SALVAGE RIG', desc: 'Surveys bank +1 fragment' },
+  { id: 'reinforced-hull', name: 'REINFORCED HULL', desc: 'Hull max +20' },
+  { id: 'survey-array', name: 'SURVEY ARRAY', desc: 'Scan range +15%' },
+];
+export const DISCOVERY_EPITHETS = [
+  'Ember Dunes', 'Singing Vents', 'Spore Light', 'Glass Reefs', 'Frozen Bells',
+  'Amber Deep', 'Fire Roads', 'Dust Choir', 'Ash Gardens', 'Bog Lanterns',
+  'Sapphire Calm', 'Cloud Roads',
+];
+export const DRONE_FORMATIONS = ['WEDGE', 'RING', 'LINE'];
+export const CREW_NEEDS = { ilya: 'Rest', bex: 'Rations', mara: 'Rest' };
 
 export function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));

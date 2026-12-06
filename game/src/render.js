@@ -1,23 +1,42 @@
-// Lumen Drift v3 — every pixel the game shows, drawn in Canvas 2D code.
+// Lumen Drift v6 — every pixel the game shows, drawn in Canvas 2D code.
 // No images, no fonts from the network: gradients, circles and polygons only.
-// v3: three-row HUD (7 resources + credits / score / sol / Echoes / discoveries
-// + crew faces, market ticker, drones, pulse), clue + job sections in the log,
-// a level-up draft screen, a station market/rooms panel, the comet Moth,
-// drift mines, and the First Chart title screen.
+// v6 restyle: REALISTIC. Soft layered gradients, radial-lit planets with a
+// terminator and clouds, a detailed survey ship (panel seams, canopy,
+// dishes, radiators, nozzles), realistic crew portraits, glass/metal UI.
+// v5: five-row HUD, priced log, CHART CLOCK, MOTH RUN, Chart Relay, beacons,
+// power routing, streak, near-miss, cards, music, effects, traffic, meteors,
+// celestial bodies. v6 adds: colony, tech tree, refinery, guild, blueprints,
+// anomalies, drone formations, crew needs, medals, logbook, ferry jobs,
+// per-world prices, named discoveries.
 
 import {
-  BLACKHOLE, COMET_ORBIT, CREW, CREW_XP_PER_LEVEL, DISCOVERIES_MAX, ECHO_SHARDS_NEEDED,
-  FLARE_SHIELD_RANGE, MISSION_DEADLINE_SOLS, PULSAR, RESOURCES,
-  SCAN_RANGE_PAD, SUN_RADIUS, UPGRADES, VIEW_H, VIEW_W, formatTime,
+  BLACKHOLE, BLUEPRINTS, COMET_ORBIT, CREW, CREW_XP_PER_LEVEL, DISCOVERIES_MAX,
+  ECHO_SHARDS_NEEDED, FLARE_SHIELD_RANGE, MISSION_DEADLINE_SOLS, PULSAR,
+  REFINERY_RECIPES, RELAY_TRICKLE, RESOURCES, SCAN_RANGE_PAD, SUN_RADIUS,
+  TECH_NODES, UPGRADES, VIEW_H, VIEW_W, formatTime,
 } from './config.js';
 import { CARDS, RARITY_COLOR, cardById } from './cards.js';
 import {
   crewLevel, crewMood, distance, fuelMax, hullMax, marketPrice, moodCause,
   nearStation, nearestPlanet, objectiveLine, roomLevel, scoreOf, solOf,
 } from './world.js';
+import { colonyLine } from './colony.js';
+import { refineryLine } from './refinery.js';
+import { guildLine } from './guild.js';
+import { computeMedals, medalCount } from './logbook.js';
+import { blueprintLine } from './salvage.js';
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
+}
+
+// '#rrggbb' (or '#rgb') + alpha -> 'rgba(r, g, b, a)'.
+function hexA(hex, a) {
+  const h = String(hex || '#ffffff').replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full.slice(0, 6), 16);
+  if (Number.isNaN(n)) return hex;
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -31,11 +50,11 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 
-// --- Manga / anime cel-shaded style ---
-// Flat vivid colours, thick ink outlines, hard 2-3 tone cel shadows (no
-// gradients), halftone dots, starbursts, speed lines. Everything is drawn
-// in code; nothing is loaded from the network.
-const INK = '#14101f';
+// --- Realistic style (v6, replaces the manga cel-shading) ---
+// Soft layered gradients, radial light, terminators, atmosphere rims,
+// glass/metal panels, thin dark outlines. Everything is still drawn in
+// code; nothing is loaded from the network.
+const INK = '#0c0a14';
 
 function inkStroke(ctx, w) {
   ctx.strokeStyle = INK;
@@ -45,8 +64,16 @@ function inkStroke(ctx, w) {
 // Flat disc with hard cel shading: base colour, a dark crescent on the
 // lower-right, a light crescent top-left, halftone dots inside the shadow,
 // and a thick ink outline. No gradients anywhere in this style.
+// Realistic sphere: radial light from the upper-left, a soft terminator
+// fading to darkness on the lower-right, a thin lit rim, and a soft
+// (not ink) outline. Gradients are the point of the v6 restyle.
 function celDisc(ctx, x, y, r, base, dark, light, outlineW) {
-  ctx.fillStyle = base;
+  const g = ctx.createRadialGradient(x - r * 0.45, y - r * 0.5, r * 0.08, x, y, r * 1.05);
+  g.addColorStop(0, light);
+  g.addColorStop(0.45, base);
+  g.addColorStop(0.85, dark);
+  g.addColorStop(1, dark);
+  ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
@@ -54,61 +81,47 @@ function celDisc(ctx, x, y, r, base, dark, light, outlineW) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.clip();
-  // Dark crescent: a disc offset down-right, hard edge.
-  ctx.fillStyle = dark;
-  ctx.beginPath();
-  ctx.arc(x + r * 0.42, y + r * 0.38, r * 0.95, 0, Math.PI * 2);
-  ctx.fill();
-  // Light crescent: a disc offset up-left, clipped to the top-left.
-  ctx.fillStyle = light;
-  ctx.beginPath();
-  ctx.arc(x - r * 0.45, y - r * 0.45, r * 0.7, 0, Math.PI * 2);
-  ctx.fill();
-  // Halftone dots inside the shadow (deterministic grid).
-  ctx.fillStyle = dark;
-  const step = Math.max(7, r * 0.24);
-  for (let gy = y - r; gy <= y + r; gy += step) {
-    for (let gx = x - r; gx <= x + r; gx += step) {
-      const dx = gx - (x + r * 0.42);
-      const dy = gy - (y + r * 0.38);
-      const insideDisc = (gx - x) * (gx - x) + (gy - y) * (gy - y) < (r - 2) * (r - 2);
-      const insideShadow = dx * dx + dy * dy < (r * 0.95) * (r * 0.95);
-      const outsideLight = (gx - (x - r * 0.45)) * (gx - (x - r * 0.45)) + (gy - (y - r * 0.45)) * (gy - (y - r * 0.45)) > (r * 0.7) * (r * 0.7);
-      if (insideDisc && insideShadow && outsideLight) {
-        ctx.beginPath();
-        ctx.arc(gx + ((gy / step) % 2) * step * 0.5, gy, Math.max(1, r * 0.045), 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
+  // Terminator: soft shadow on the side away from the light.
+  const t = ctx.createRadialGradient(x + r * 0.7, y + r * 0.65, r * 0.1, x + r * 0.7, y + r * 0.65, r * 1.35);
+  t.addColorStop(0, 'rgba(2, 4, 12, 0.55)');
+  t.addColorStop(0.55, 'rgba(2, 4, 12, 0.22)');
+  t.addColorStop(1, 'rgba(2, 4, 12, 0)');
+  ctx.fillStyle = t;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
   ctx.restore();
-  inkStroke(ctx, outlineW ?? Math.max(2, r * 0.07));
+  // Lit rim on the upper-left, soft outline around the rest.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, r - 0.5, Math.PI * 0.75, Math.PI * 1.75);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(10, 12, 22, 0.7)';
+  ctx.lineWidth = outlineW ?? Math.max(1.5, r * 0.04);
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
 }
-
-// Jagged manga starburst (impact / discovery / title accents).
+// Soft glow burst: a radial glow plus thin rays (no jagged manga star).
 function starburst(ctx, x, y, r, points, fill, stroke) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, fill);
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
   ctx.beginPath();
-  for (let i = 0; i < points * 2; i++) {
-    const rr = i % 2 === 0 ? r : r * 0.45;
-    const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
-    const px = x + Math.cos(a) * rr;
-    const py = y + Math.sin(a) * rr;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fillStyle = fill;
+  ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
-  if (stroke) {
-    inkStroke(ctx, 2.5);
+  ctx.strokeStyle = fill;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < points; i++) {
+    const a = (i / points) * Math.PI * 2 - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * r * 0.3, y + Math.sin(a) * r * 0.3);
+    ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
     ctx.stroke();
   }
+  ctx.globalAlpha = 1;
 }
-
-// Parallel speed lines behind a moving object, manga-style.
 function speedLines(ctx, x, y, angle, len, count, color, width) {
   ctx.strokeStyle = color;
   ctx.lineWidth = width ?? 2;
@@ -124,17 +137,21 @@ function speedLines(ctx, x, y, angle, len, count, color, width) {
 }
 
 // Bold manga text: dark ink outline under a bright fill, always readable.
+// Realistic text: soft drop shadow under a bright fill, always readable.
+// (Name kept — it is called everywhere; the manga ink outline is gone.)
 function mangaText(ctx, text, x, y, size, fill, align) {
   ctx.font = `bold ${size}px monospace`;
   ctx.textAlign = align ?? 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineWidth = Math.max(3, size * 0.18);
-  ctx.strokeStyle = INK;
-  ctx.strokeText(text, x, y);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 2;
   ctx.fillStyle = fill;
   ctx.fillText(text, x, y);
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
 }
-
 function bar(ctx, x, y, w, h, fraction, fill, label, valueText) {
   ctx.fillStyle = 'rgba(8, 12, 24, 0.72)';
   roundRect(ctx, x, y, w, h, 4);
@@ -155,43 +172,36 @@ function bar(ctx, x, y, w, h, fraction, fill, label, valueText) {
 }
 
 function drawStarfield(ctx, world, camX, camY, zoom) {
-  // Flat manga night: a brighter indigo field than v4, so the cel colours
-  // read in screenshots instead of sinking into black.
-  ctx.fillStyle = '#150e33';
+  // Realistic deep space: near-black blue field, soft layered nebulae
+  // (radial gradients, no hard edges), distant galaxies as glowing cores
+  // with dotted arms, stars as tiny points — the brightest get a thin
+  // diffraction cross instead of a manga sparkle.
+  ctx.fillStyle = '#04060f';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 
-  // Nebulae as flat cel blobs: a big flat disc, a darker offset disc, and a
-  // halftone dot field — hard edges, two tones, very manga.
   for (const n of world.nebulae) {
     const sx = (n.x - camX * 0.12) * zoom + VIEW_W / 2;
     const sy = (n.y - camY * 0.12) * zoom + VIEW_H / 2;
     const r = n.r * zoom;
     if (sx < -r || sx > VIEW_W + r || sy < -r || sy > VIEW_H + r) continue;
-    ctx.globalAlpha = 0.62;
-    ctx.fillStyle = n.color;
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+    g.addColorStop(0, hexA(n.color, 0.5));
+    g.addColorStop(0.55, hexA(n.color, 0.22));
+    g.addColorStop(1, hexA(n.color, 0));
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.42;
-    ctx.fillStyle = '#150e33';
+    // A second, offset, warmer core so the cloud has depth.
+    const g2 = ctx.createRadialGradient(sx + r * 0.25, sy - r * 0.2, 0, sx + r * 0.25, sy - r * 0.2, r * 0.55);
+    g2.addColorStop(0, 'rgba(255, 220, 180, 0.14)');
+    g2.addColorStop(1, 'rgba(255, 220, 180, 0)');
+    ctx.fillStyle = g2;
     ctx.beginPath();
-    ctx.arc(sx + r * 0.3, sy + r * 0.25, r * 0.7, 0, Math.PI * 2);
+    ctx.arc(sx + r * 0.25, sy - r * 0.2, r * 0.55, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = '#ffffff';
-    const step = 26;
-    for (let gy = sy - r; gy <= sy + r; gy += step) {
-      for (let gx = sx - r; gx <= sx + r; gx += step) {
-        if ((gx - sx) * (gx - sx) + (gy - sy) * (gy - sy) < r * r * 0.8) {
-          ctx.beginPath();
-          ctx.arc(gx, gy, 1.3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
   }
-  ctx.globalAlpha = 1;
-  // Distant spiral galaxies: two dotted arms around a bright core.
+  // Distant spiral galaxies: glowing cores, two dotted arms.
   for (let gi = 0; gi < 3; gi++) {
     const n = world.nebulae[gi];
     if (!n) break;
@@ -199,9 +209,12 @@ function drawStarfield(ctx, world, camX, camY, zoom) {
     const sy = (n.y - camY * 0.12) * zoom + VIEW_H / 2;
     const r = n.r * 0.16 * zoom;
     if (sx < -r || sx > VIEW_W + r || sy < -r || sy > VIEW_H + r) continue;
-    ctx.fillStyle = '#fff0a8';
+    const core = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 0.5);
+    core.addColorStop(0, 'rgba(255, 240, 200, 0.9)');
+    core.addColorStop(1, 'rgba(255, 240, 200, 0)');
+    ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.arc(sx, sy, r * 0.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(232, 238, 255, 0.85)';
     for (let a = 0; a < Math.PI * 4; a += 0.25) {
@@ -225,15 +238,23 @@ function drawStarfield(ctx, world, camX, camY, zoom) {
     ctx.globalAlpha = clamp(a, 0.15, 0.95);
     ctx.fillStyle = starColors[Math.floor(s.phase * 10) % starColors.length];
     if (s.r > 1.6) {
-      // Manga sparkle star: a 4-point star, not a plain dot.
+      // Bright star: soft glow + thin diffraction cross.
       const R = s.r * 3.2 * zoom;
+      const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, R);
+      sg.addColorStop(0, starColors[Math.floor(s.phase * 10) % starColors.length]);
+      sg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sg;
       ctx.beginPath();
-      ctx.moveTo(sx, sy - R);
-      ctx.quadraticCurveTo(sx, sy, sx + R, sy);
-      ctx.quadraticCurveTo(sx, sy, sx, sy + R);
-      ctx.quadraticCurveTo(sx, sy, sx - R, sy);
-      ctx.quadraticCurveTo(sx, sy, sx, sy - R);
+      ctx.arc(sx, sy, R, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx - R * 1.4, sy);
+      ctx.lineTo(sx + R * 1.4, sy);
+      ctx.moveTo(sx, sy - R * 1.4);
+      ctx.lineTo(sx, sy + R * 1.4);
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.arc(sx, sy, s.r * zoom, 0, Math.PI * 2);
@@ -242,69 +263,78 @@ function drawStarfield(ctx, world, camX, camY, zoom) {
   }
   ctx.globalAlpha = 1;
 }
-
 function drawSun(ctx, camX, camY, zoom) {
   const sx = (0 - camX) * zoom + VIEW_W / 2;
   const sy = (0 - camY) * zoom + VIEW_H / 2;
   const r = SUN_RADIUS * zoom;
-  // Manga rays: alternating long/short triangles, slowly turning.
-  const rayTurn = 0.02;
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + rayTurn;
-    const long = i % 2 === 0;
-    const rl = long ? r * 2.1 : r * 1.55;
-    const rw = long ? 0.09 : 0.06;
-    ctx.fillStyle = i % 2 === 0 ? '#ffd94d' : '#ff9a2a';
-    ctx.globalAlpha = 0.85;
+  // Halo: three layered radial glows, fading into space.
+  const halo = ctx.createRadialGradient(sx, sy, r * 0.8, sx, sy, r * 3.2);
+  halo.addColorStop(0, 'rgba(255, 190, 80, 0.5)');
+  halo.addColorStop(0.5, 'rgba(255, 140, 50, 0.16)');
+  halo.addColorStop(1, 'rgba(255, 140, 50, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r * 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  // Disc: bright core to limb-darkened edge.
+  const g = ctx.createRadialGradient(sx - r * 0.2, sy - r * 0.25, r * 0.08, sx, sy, r);
+  g.addColorStop(0, '#fff8d0');
+  g.addColorStop(0.55, '#ffd94d');
+  g.addColorStop(0.85, '#ff9a2a');
+  g.addColorStop(1, '#e85d1e');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 240, 200, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Granulation: deterministic speckles on the surface.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.clip();
+  for (let i = 0; i < 42; i++) {
+    const h1 = Math.sin(i * 127.1) * 43758.5453;
+    const h2 = Math.sin(i * 311.7) * 12543.1234;
+    const gx = sx + (h1 - Math.floor(h1) - 0.5) * r * 1.7;
+    const gy = sy + (h2 - Math.floor(h2) - 0.5) * r * 1.7;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 120, 40, 0.35)' : 'rgba(255, 243, 196, 0.4)';
     ctx.beginPath();
-    ctx.moveTo(sx + Math.cos(a - rw) * r * 0.9, sy + Math.sin(a - rw) * r * 0.9);
-    ctx.lineTo(sx + Math.cos(a) * rl, sy + Math.sin(a) * rl);
-    ctx.lineTo(sx + Math.cos(a + rw) * r * 0.9, sy + Math.sin(a + rw) * r * 0.9);
-    ctx.closePath();
+    ctx.arc(gx, gy, r * 0.05 + (i % 3), 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
-  // Flat cel sun: vivid disc, hard shadow crescent, highlight, ink outline.
-  celDisc(ctx, sx, sy, r, '#ffd94d', '#ff9a2a', '#fff3c4', Math.max(3, r * 0.05));
-  // Flare tongues: little flame triangles on the rim.
-  ctx.fillStyle = '#ff7847';
-  for (let i = 0; i < 5; i++) {
-    const a = 0.7 + i * 1.25;
-    const fx = sx + Math.cos(a) * r * 0.98;
-    const fy = sy + Math.sin(a) * r * 0.98;
-    ctx.beginPath();
-    ctx.moveTo(fx - 6, fy);
-    ctx.lineTo(fx + Math.cos(a) * 16, fy + Math.sin(a) * 16);
-    ctx.lineTo(fx + 6, fy);
-    ctx.closePath();
-    ctx.fill();
-  }
+  ctx.restore();
   mangaText(ctx, 'SOL', sx, sy + r + 16, Math.max(11, 13 * zoom), '#ffe9a8', 'center');
 }
-
-// Twin Sun: the binary companion, a smaller cel star on its own orbit.
+// Twin Sun: the binary companion — a smaller blue-white star on its orbit.
 function drawTwinSun(ctx, world, camX, camY, zoom) {
   const t = world.twin;
   const sx = (t.x - camX) * zoom + VIEW_W / 2;
   const sy = (t.y - camY) * zoom + VIEW_H / 2;
   const r = t.size * zoom;
   if (sx < -r - 80 || sx > VIEW_W + r + 80 || sy < -r - 80 || sy > VIEW_H + r + 80) return;
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + 0.4;
-    ctx.fillStyle = '#a8d4ff';
-    ctx.globalAlpha = 0.7;
-    ctx.beginPath();
-    ctx.moveTo(sx + Math.cos(a - 0.08) * r * 0.9, sy + Math.sin(a - 0.08) * r * 0.9);
-    ctx.lineTo(sx + Math.cos(a) * r * 1.8, sy + Math.sin(a) * r * 1.8);
-    ctx.lineTo(sx + Math.cos(a + 0.08) * r * 0.9, sy + Math.sin(a + 0.08) * r * 0.9);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  celDisc(ctx, sx, sy, r, '#a8d4ff', '#5d7fd4', '#e8f4ff', 3);
+  const halo = ctx.createRadialGradient(sx, sy, r * 0.8, sx, sy, r * 2.6);
+  halo.addColorStop(0, 'rgba(168, 212, 255, 0.45)');
+  halo.addColorStop(1, 'rgba(168, 212, 255, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r * 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  const g = ctx.createRadialGradient(sx - r * 0.2, sy - r * 0.25, r * 0.08, sx, sy, r);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.55, '#cfe4ff');
+  g.addColorStop(0.85, '#7fa8e8');
+  g.addColorStop(1, '#4a6ab8');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220, 235, 255, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   mangaText(ctx, 'TWIN SUN', sx, sy + r + 14, Math.max(10, 12 * zoom), '#a8d4ff', 'center');
 }
-
 function drawOrbit(ctx, radius, camX, camY, zoom) {
   const cx = (0 - camX) * zoom + VIEW_W / 2;
   const cy = (0 - camY) * zoom + VIEW_H / 2;
@@ -576,9 +606,9 @@ function drawPlanet(ctx, p, camX, camY, zoom, time) {
   const sy = (p.y - camY) * zoom + VIEW_H / 2;
   const r = p.size * zoom;
   if (sx < -r - 110 || sx > VIEW_W + r + 110 || sy < -r - 110 || sy > VIEW_H + r + 110) return;
-  // Cel-shaded disc: flat base, hard shadow crescent, highlight, halftone,
-  // thick ink outline. The planet's own feature is clipped inside.
-  celDisc(ctx, sx, sy, r, p.color, p.dark, p.accent, Math.max(2.5, r * 0.07));
+  // Realistic disc: radial-lit sphere with a terminator, then the planet's
+  // own terrain feature clipped inside, plus thin cloud wisps.
+  celDisc(ctx, sx, sy, r, p.color, p.dark, p.accent, Math.max(2, r * 0.04));
   let h = 0;
   for (const ch of p.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   ctx.save();
@@ -586,11 +616,32 @@ function drawPlanet(ctx, p, camX, camY, zoom, time) {
   ctx.arc(sx, sy, r, 0, Math.PI * 2);
   ctx.clip();
   planetFeature(ctx, p, sx, sy, r, h);
+  // Terminator: the night side falls away from the sun (light comes from
+  // the origin), plus thin cloud wisps drifting over the day side.
+  const la = Math.atan2(-p.y, -p.x);
+  const tx = sx + Math.cos(la + Math.PI) * r;
+  const ty = sy + Math.sin(la + Math.PI) * r;
+  const tg = ctx.createRadialGradient(tx, ty, r * 0.15, tx, ty, r * 1.6);
+  tg.addColorStop(0, 'rgba(2, 4, 12, 0.5)');
+  tg.addColorStop(0.55, 'rgba(2, 4, 12, 0.2)');
+  tg.addColorStop(1, 'rgba(2, 4, 12, 0)');
+  ctx.fillStyle = tg;
+  ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+  for (let i = 0; i < 3; i++) {
+    const cw = r * (0.45 + ((h >> (i * 3)) % 40) / 100);
+    const cxp = sx + (((h >> (i * 5)) % 100) / 100 - 0.5) * r;
+    const cyp = sy + (((h >> (i * 7)) % 100) / 100 - 0.5) * r * 0.8;
+    ctx.beginPath();
+    ctx.ellipse(cxp, cyp, cw, cw * 0.2, 0.1 * i, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
-  // Rings for the banded worlds, ink-outlined.
+  // Rings for the banded worlds: thin, with a fainter inner ring.
   if (p.id === 'nym' || p.id === 'zephyr') {
     ctx.strokeStyle = p.id === 'nym' ? '#ddb8f0' : '#f0ffff';
-    ctx.lineWidth = Math.max(3, 4 * zoom);
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = Math.max(2, 3 * zoom);
     ctx.beginPath();
     ctx.ellipse(sx, sy, r * 1.6, r * 0.45, -0.35, 0, Math.PI * 2);
     ctx.stroke();
@@ -645,75 +696,111 @@ function drawStation(ctx, world, camX, camY, zoom) {
   ctx.arc(sx, sy, 46 * zoom, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  // Station ring: a big flat ring, slowly turning, with dock pods.
   ctx.save();
   ctx.translate(sx, sy);
+  // Solar arrays: two blue panel wings with grid lines, shaded like glass.
+  for (const side of [-1, 1]) {
+    const gx = side * 52 * zoom;
+    const gw = 44 * zoom;
+    const gh = 11 * zoom;
+    const grad = ctx.createLinearGradient(gx - gw / 2, 0, gx + gw / 2, 0);
+    grad.addColorStop(0, '#16294d');
+    grad.addColorStop(0.5, '#2a5aa8');
+    grad.addColorStop(1, '#16294d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(gx - gw / 2, -gh / 2, gw, gh);
+    ctx.strokeStyle = 'rgba(180, 210, 255, 0.5)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 5; i++) {
+      ctx.beginPath();
+      ctx.moveTo(gx - gw / 2 + (i * gw) / 5, -gh / 2);
+      ctx.lineTo(gx - gw / 2 + (i * gw) / 5, gh / 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(10, 12, 22, 0.8)';
+    ctx.strokeRect(gx - gw / 2, -gh / 2, gw, gh);
+  }
+  // Rotating ring: a metallic gradient band with panel segments and dock
+  // pods carrying small lights.
   ctx.rotate(0.6 + world.time * 0.03);
-  ctx.fillStyle = '#8fa8e8';
+  const rg = ctx.createLinearGradient(0, -12 * zoom, 0, 12 * zoom);
+  rg.addColorStop(0, '#aeb8d4');
+  rg.addColorStop(0.5, '#5d6a8a');
+  rg.addColorStop(1, '#2a3248');
+  ctx.fillStyle = rg;
   ctx.beginPath();
   ctx.ellipse(0, 0, 34 * zoom, 12 * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
-  inkStroke(ctx, 2.5);
+  ctx.strokeStyle = 'rgba(10, 12, 22, 0.8)';
+  ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.fillStyle = '#e8eeff';
+  ctx.fillStyle = '#1c2440';
   ctx.beginPath();
   ctx.ellipse(0, 0, 26 * zoom, 7 * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2;
+    const px = Math.cos(a) * 34 * zoom;
+    const py = Math.sin(a) * 12 * zoom;
     ctx.fillStyle = i % 2 === 0 ? '#f0d47a' : '#e8a860';
     ctx.beginPath();
-    ctx.arc(Math.cos(a) * 34 * zoom, Math.sin(a) * 12 * zoom, 5 * zoom, 0, Math.PI * 2);
+    ctx.arc(px, py, 4 * zoom, 0, Math.PI * 2);
     ctx.fill();
-    inkStroke(ctx, 1.5);
+    ctx.strokeStyle = 'rgba(10, 12, 22, 0.8)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
   }
   ctx.restore();
-  // Central hub: cel disc with a lit window.
-  celDisc(ctx, sx, sy, 12 * zoom, '#c8d4ff', '#5d7fa3', '#ffffff', 2.5);
-  ctx.fillStyle = '#f0d47a';
-  ctx.beginPath();
-  ctx.arc(sx, sy, 4 * zoom, 0, Math.PI * 2);
-  ctx.fill();
+  // Central hub: a gradient sphere with lit windows.
+  celDisc(ctx, sx, sy, 12 * zoom, '#c8d4ff', '#5d7fa3', '#ffffff', 2);
+  ctx.fillStyle = '#ffd94d';
+  for (let i = 0; i < 3; i++) {
+    const a = -0.6 + i * 0.6;
+    ctx.beginPath();
+    ctx.arc(sx + Math.cos(a) * 6 * zoom, sy + Math.sin(a) * 6 * zoom, 1.6 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
   mangaText(ctx, 'HOME STATION', sx, sy + 52 * zoom, Math.max(11, 12 * zoom), '#ffffff', 'center');
   ctx.fillStyle = 'rgba(200, 212, 255, 0.8)';
   ctx.font = `${Math.max(10, 11 * zoom)}px monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText('dock: refuel + repair + upgrades 1-4', sx, sy + 70 * zoom);
+  ctx.fillText('dock: refuel + repair + upgrades 1-4 · Q refinery · I tech', sx, sy + 70 * zoom);
 }
-
 function drawComet(ctx, world, camX, camY, zoom) {
   const c = world.comet;
   const sx = (c.x - camX) * zoom + VIEW_W / 2;
   const sy = (c.y - camY) * zoom + VIEW_H / 2;
   if (sx < -200 || sx > VIEW_W + 200 || sy < -200 || sy > VIEW_H + 200) return;
-  // Tail: three flat parallel streaks, no gradient.
-  const tx = sx - Math.cos(c.angle) * 90 * zoom;
-  const ty = sy - Math.sin(c.angle) * 90 * zoom;
-  ctx.strokeStyle = 'rgba(168, 232, 240, 0.8)';
-  ctx.lineWidth = 5 * zoom;
+  // Tail: a fading gradient plume, bright at the head, gone at the end.
+  const tailLen = 110 * zoom;
+  const tx = sx - Math.cos(c.angle) * tailLen;
+  const ty = sy - Math.sin(c.angle) * tailLen;
+  const tg = ctx.createLinearGradient(sx, sy, tx, ty);
+  tg.addColorStop(0, 'rgba(190, 240, 250, 0.85)');
+  tg.addColorStop(1, 'rgba(190, 240, 250, 0)');
+  ctx.strokeStyle = tg;
+  ctx.lineWidth = 7 * zoom;
+  ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(sx, sy);
   ctx.lineTo(tx, ty);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(168, 232, 240, 0.45)';
-  ctx.lineWidth = 3 * zoom;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.lineWidth = 2 * zoom;
   ctx.beginPath();
-  ctx.moveTo(sx - Math.cos(c.angle + 0.15) * 20 * zoom, sy - Math.sin(c.angle + 0.15) * 20 * zoom);
-  ctx.lineTo(tx - Math.cos(c.angle + 0.15) * 10 * zoom, ty - Math.sin(c.angle + 0.15) * 10 * zoom);
-  ctx.moveTo(sx - Math.cos(c.angle - 0.15) * 20 * zoom, sy - Math.sin(c.angle - 0.15) * 20 * zoom);
-  ctx.lineTo(tx - Math.cos(c.angle - 0.15) * 10 * zoom, ty - Math.sin(c.angle - 0.15) * 10 * zoom);
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(tx * 0.6 + sx * 0.4, ty * 0.6 + sy * 0.4);
   ctx.stroke();
-  // Head: cel disc, ink outline, sparkle.
-  celDisc(ctx, sx, sy, c.size * zoom, '#dff8ff', '#7ab8c8', '#ffffff', 3);
-  starburst(ctx, sx - c.size * 0.4 * zoom, sy - c.size * 0.4 * zoom, 7, 4, '#ffffff', false);
+  ctx.lineCap = 'butt';
+  // Head: a glowing icy nucleus.
+  starburst(ctx, sx, sy, c.size * zoom * 1.6, 6, 'rgba(200, 240, 255, 0.5)', false);
+  celDisc(ctx, sx, sy, c.size * zoom, '#dff8ff', '#7ab8c8', '#ffffff', 2);
   const mothLabel = world.mothRun !== null && !world.mothCaught
     ? '☄ COMET MOTH — CATCH IT! +150cr'
     : c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan';
   mangaText(ctx, mothLabel, sx, sy + c.size * zoom + 12, Math.max(12, 13 * zoom), world.mothRun !== null && !world.mothCaught ? '#f0d47a' : '#a8e8f0', 'center');
 }
-
 function drawMines(ctx, world, camX, camY, zoom) {
   for (const m of world.mines) {
     if (!m.armed) continue;
@@ -759,137 +846,255 @@ function drawAsteroids(ctx, world, camX, camY, zoom) {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.fillStyle = '#9a8f7a';
+    // Lit rock: warm grey with a soft shadow gradient and crater rims.
+    const ag = ctx.createRadialGradient(sx - a.r * 0.3 * zoom, sy - a.r * 0.35 * zoom, a.r * 0.1 * zoom, sx, sy, a.r * 1.1 * zoom);
+    ag.addColorStop(0, '#b8a88e');
+    ag.addColorStop(0.6, '#8a7a64');
+    ag.addColorStop(1, '#4a4034');
+    ctx.fillStyle = ag;
     ctx.fill();
-    // Cel shadow: flat dark half, hard edge.
     ctx.save();
     ctx.clip();
-    ctx.fillStyle = '#5d564a';
-    ctx.beginPath();
-    ctx.arc(sx + a.r * 0.35 * zoom, sy + a.r * 0.3 * zoom, a.r * 0.9 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    // Craters: small inked circles.
     ctx.fillStyle = '#6d6355';
     ctx.beginPath();
     ctx.arc(sx - a.r * 0.2 * zoom, sy - a.r * 0.15 * zoom, a.r * 0.22 * zoom, 0, Math.PI * 2);
     ctx.arc(sx + a.r * 0.3 * zoom, sy - a.r * 0.4 * zoom, a.r * 0.16 * zoom, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(30, 24, 16, 0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sx - a.r * 0.2 * zoom, sy - a.r * 0.15 * zoom, a.r * 0.22 * zoom, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx + a.r * 0.3 * zoom, sy - a.r * 0.4 * zoom, a.r * 0.16 * zoom, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
-    inkStroke(ctx, 2);
+    ctx.strokeStyle = 'rgba(20, 16, 12, 0.85)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
   }
+}
+// One shared detailed survey vessel, used by the flight view and the
+// title hero shot. Realistic: metallic gradient hull, panel seams and
+// rivets, glass canopy with a reflection, sensor dishes, antenna mast with
+// a blinking beacon, radiator fins, three engine nozzles, a docking ring
+// and running lights. Drawn pointing along `angle` in world space.
+function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  const z = scale;
+  // Engine plume: layered gradient flame, flickering with the clock.
+  if (thrusting) {
+    const fl = 26 + (world ? Math.sin(world.time * 40) * 6 : 0);
+    const fg = ctx.createLinearGradient(-14 * z, 0, (-14 - fl) * z, 0);
+    fg.addColorStop(0, 'rgba(255, 240, 180, 0.95)');
+    fg.addColorStop(0.4, 'rgba(255, 160, 60, 0.8)');
+    fg.addColorStop(1, 'rgba(255, 90, 40, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.moveTo(-13 * z, -5 * z);
+    ctx.lineTo((-14 - fl) * z, 0);
+    ctx.lineTo(-13 * z, 5 * z);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Radiator fins above and below the mid-hull, dark with hot seams.
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#3a2a28';
+    ctx.fillRect(-6 * z, s * 10 * z - 1.5 * z, 16 * z, 3 * z);
+    ctx.strokeStyle = 'rgba(255, 120, 80, 0.5)';
+    ctx.lineWidth = 0.8;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo((-4 + i * 4) * z, s * 10 * z - 1.5 * z);
+      ctx.lineTo((-4 + i * 4) * z, s * 10 * z + 1.5 * z);
+      ctx.stroke();
+    }
+  }
+  // Main hull: metallic gradient, light from above.
+  const hg = ctx.createLinearGradient(0, -12 * z, 0, 12 * z);
+  hg.addColorStop(0, '#f8fafc');
+  hg.addColorStop(0.45, '#c8d2e0');
+  hg.addColorStop(0.8, '#6a7488');
+  hg.addColorStop(1, '#3c4454');
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.moveTo(28 * z, 0);
+  ctx.quadraticCurveTo(14 * z, -7 * z, -2 * z, -9 * z);
+  ctx.lineTo(-16 * z, -11 * z);
+  ctx.lineTo(-18 * z, -6 * z);
+  ctx.lineTo(-18 * z, 6 * z);
+  ctx.lineTo(-16 * z, 11 * z);
+  ctx.lineTo(-2 * z, 9 * z);
+  ctx.quadraticCurveTo(14 * z, 7 * z, 28 * z, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // Panel seams and rivets.
+  ctx.strokeStyle = 'rgba(30, 36, 54, 0.55)';
+  ctx.lineWidth = 1;
+  for (const px of [-10, -2, 6, 14]) {
+    ctx.beginPath();
+    ctx.moveTo(px * z, -8 * z);
+    ctx.lineTo(px * z, 8 * z);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(30, 36, 54, 0.6)';
+  for (const [rx, ry] of [[-6, -6], [-6, 6], [2, -7], [2, 7], [10, -5], [10, 5], [18, -3], [18, 3]]) {
+    ctx.beginPath();
+    ctx.arc(rx * z, ry * z, 0.8 * z, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Teal survey stripe along the flank, with a light edge.
+  ctx.fillStyle = '#2f8f86';
+  ctx.fillRect(-14 * z, -2.5 * z, 34 * z, 2.5 * z);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.fillRect(-14 * z, -2.5 * z, 34 * z, 0.8 * z);
+  // Canopy: dark glass with a bright reflection slash and a metal frame.
+  const cg = ctx.createLinearGradient(8 * z, -4 * z, 18 * z, 4 * z);
+  cg.addColorStop(0, '#1a2a44');
+  cg.addColorStop(1, '#0a1220');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.ellipse(13 * z, -1 * z, 7.5 * z, 4.2 * z, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(180, 200, 230, 0.7)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(10 * z, -3.5 * z);
+  ctx.lineTo(16 * z, 1.5 * z);
+  ctx.stroke();
+  // Sensor dishes on stalks, fore and aft.
+  for (const [dx, dy] of [[4, -10], [-8, 9]]) {
+    ctx.strokeStyle = '#8a94a8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(dx * z, dy * 0.75 * z);
+    ctx.lineTo(dx * z, dy * z);
+    ctx.stroke();
+    ctx.fillStyle = '#dfe8ff';
+    ctx.beginPath();
+    ctx.arc(dx * z, dy * z, 2.6 * z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.8)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  // Antenna mast with a blinking beacon light.
+  ctx.strokeStyle = '#8a94a8';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-16 * z, -8 * z);
+  ctx.lineTo(-20 * z, -14 * z);
+  ctx.stroke();
+  const blink = world ? 0.5 + 0.5 * Math.sin(world.time * 4) : 1;
+  ctx.fillStyle = `rgba(255, 80, 60, ${0.4 + 0.6 * blink})`;
+  ctx.beginPath();
+  ctx.arc(-20 * z, -14 * z, 1.8 * z, 0, Math.PI * 2);
+  ctx.fill();
+  // Engine nozzles: three dark bells with hot cores.
+  for (const ny of [-6, 0, 6]) {
+    ctx.fillStyle = '#2a3248';
+    ctx.fillRect(-20 * z, ny * z - 2.2 * z, 5 * z, 4.4 * z);
+    ctx.fillStyle = thrusting ? '#ffb347' : '#5d4a3a';
+    ctx.beginPath();
+    ctx.arc(-20 * z, ny * z, 1.8 * z, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Docking port ring on the spine.
+  ctx.strokeStyle = '#8a94a8';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(-4 * z, -9.5 * z, 2.4 * z, 0, Math.PI * 2);
+  ctx.stroke();
+  // Running lights: red port, green starboard, white nose.
+  ctx.fillStyle = '#ff5a4a';
+  ctx.beginPath();
+  ctx.arc(-2 * z, -9 * z, 1.3 * z, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#5aff8a';
+  ctx.beginPath();
+  ctx.arc(-2 * z, 9 * z, 1.3 * z, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(27 * z, 0, 1.6 * z, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawShip(ctx, world, camX, camY, zoom, input) {
   const ship = world.ship;
   const sx = (ship.x - camX) * zoom + VIEW_W / 2;
   const sy = (ship.y - camY) * zoom + VIEW_H / 2;
-  // Manga speed lines while thrusting (and a faint trail at speed).
+  // Soft motion streaks while thrusting (and a faint trail at speed).
   const speed = Math.hypot(ship.vx, ship.vy);
   if (input.thrust && ship.fuel > 0 && world.phase === 'playing') {
-    speedLines(ctx, sx, sy, ship.angle, 46, 5, 'rgba(255, 255, 255, 0.75)', 2.5);
+    speedLines(ctx, sx, sy, ship.angle, 46, 5, 'rgba(255, 255, 255, 0.6)', 2);
   } else if (speed > 160 && world.phase === 'playing') {
     const trailAngle = Math.atan2(ship.vy, ship.vx);
-    speedLines(ctx, sx, sy, trailAngle, 30, 3, 'rgba(255, 255, 255, 0.3)', 2);
+    speedLines(ctx, sx, sy, trailAngle, 30, 3, 'rgba(255, 255, 255, 0.25)', 1.5);
   }
-  if (input.thrust && ship.fuel > 0 && world.phase === 'playing') {
-    // Cel flame: flat orange triangle + yellow core, ink outline.
-    const flame = 16 + Math.random() * 10;
-    const fx = sx - Math.cos(ship.angle) * (14 + flame) * zoom;
-    const fy = sy - Math.sin(ship.angle) * (14 + flame) * zoom;
-    ctx.fillStyle = '#ff7847';
-    ctx.beginPath();
-    ctx.moveTo(sx - Math.cos(ship.angle) * 14 * zoom, sy - Math.sin(ship.angle) * 14 * zoom);
-    ctx.lineTo(fx + Math.cos(ship.angle + Math.PI / 2) * 6 * zoom, fy + Math.sin(ship.angle + Math.PI / 2) * 6 * zoom);
-    ctx.lineTo(fx + Math.cos(ship.angle - Math.PI / 2) * 6 * zoom, fy + Math.sin(ship.angle - Math.PI / 2) * 6 * zoom);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#ffd94d';
-    ctx.beginPath();
-    ctx.moveTo(sx - Math.cos(ship.angle) * 14 * zoom, sy - Math.sin(ship.angle) * 14 * zoom);
-    ctx.lineTo(fx * 0.6 + sx * 0.4 + Math.cos(ship.angle + Math.PI / 2) * 3 * zoom, fy * 0.6 + sy * 0.4 + Math.sin(ship.angle + Math.PI / 2) * 3 * zoom);
-    ctx.lineTo(fx * 0.6 + sx * 0.4 + Math.cos(ship.angle - Math.PI / 2) * 3 * zoom, fy * 0.6 + sy * 0.4 + Math.sin(ship.angle - Math.PI / 2) * 3 * zoom);
-    ctx.closePath();
-    ctx.fill();
-  }
-  // NEW manga survey ship: long sleek dart, teal-and-white livery, big
-  // orange canopy, swept fins with stripes, thick ink outline throughout.
-  ctx.save();
-  ctx.translate(sx, sy);
-  ctx.rotate(ship.angle);
-  // Fins first (behind the hull).
-  ctx.fillStyle = '#2a7a72';
-  ctx.beginPath();
-  ctx.moveTo(-4 * zoom, 5 * zoom);
-  ctx.lineTo(-20 * zoom, 20 * zoom);
-  ctx.lineTo(-14 * zoom, 4 * zoom);
-  ctx.closePath();
-  ctx.fill();
-  inkStroke(ctx, 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-4 * zoom, -5 * zoom);
-  ctx.lineTo(-20 * zoom, -20 * zoom);
-  ctx.lineTo(-14 * zoom, -4 * zoom);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Hull: white dart with a teal belly stripe.
-  ctx.fillStyle = '#f4f6ff';
-  ctx.beginPath();
-  ctx.moveTo(26 * zoom, 0);
-  ctx.lineTo(-14 * zoom, 12 * zoom);
-  ctx.lineTo(-8 * zoom, 0);
-  ctx.lineTo(-14 * zoom, -12 * zoom);
-  ctx.closePath();
-  ctx.fill();
-  inkStroke(ctx, 2.5);
-  ctx.stroke();
-  ctx.fillStyle = '#4fc4b8';
-  ctx.beginPath();
-  ctx.moveTo(20 * zoom, 0);
-  ctx.lineTo(-10 * zoom, 7 * zoom);
-  ctx.lineTo(-8 * zoom, 0);
-  ctx.lineTo(-10 * zoom, -7 * zoom);
-  ctx.closePath();
-  ctx.fill();
-  // Big manga canopy: orange, with a white shine slash.
-  ctx.fillStyle = '#ff7847';
-  ctx.beginPath();
-  ctx.ellipse(10 * zoom, 0, 7 * zoom, 4.5 * zoom, 0, 0, Math.PI * 2);
-  ctx.fill();
-  inkStroke(ctx, 1.8);
-  ctx.stroke();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(7 * zoom, -2.5 * zoom);
-  ctx.lineTo(13 * zoom, 1.5 * zoom);
-  ctx.stroke();
-  // Gold nose light.
-  ctx.fillStyle = '#f0d47a';
-  ctx.beginPath();
-  ctx.arc(24 * zoom, 0, 2.5 * zoom, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  const thrusting = input.thrust && ship.fuel > 0 && world.phase === 'playing';
+  drawDetailedShip(ctx, sx, sy, ship.angle, zoom, world, thrusting);
   // Gold YOU marker ring: this ship is unmistakably the player's.
-  ctx.strokeStyle = '#f0d47a';
-  ctx.lineWidth = 2.5;
-  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = 'rgba(240, 212, 122, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 5]);
   ctx.beginPath();
   ctx.arc(sx, sy, 34 * zoom, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  // Lantern Bees: little manga drones — gold discs with wings.
-  for (let i = 0; i < (world.drones || 0); i++) {
-    const off = (i - ((world.drones || 1) - 1) / 2) * 26;
-    const bx = sx - Math.cos(ship.angle) * 34 * zoom + Math.cos(ship.angle + Math.PI / 2) * off * zoom;
-    const by = sy - Math.sin(ship.angle) * 34 * zoom + Math.sin(ship.angle + Math.PI / 2) * off * zoom;
-    ctx.fillStyle = '#ffffff';
+  // Lantern Bees: small escort drones in formation (WEDGE / RING / LINE).
+  const n = world.drones || 0;
+  for (let i = 0; i < n; i++) {
+    let ox = 0;
+    let oy = 0;
+    if (world.droneFormation === 'RING') {
+      const a = ship.angle + (i / Math.max(1, n)) * Math.PI * 2;
+      ox = Math.cos(a) * 44 * zoom;
+      oy = Math.sin(a) * 44 * zoom;
+    } else if (world.droneFormation === 'LINE') {
+      ox = -Math.cos(ship.angle) * (36 + i * 22) * zoom;
+      oy = -Math.sin(ship.angle) * (36 + i * 22) * zoom;
+    } else { // WEDGE (default)
+      const side = i % 2 === 0 ? -1 : 1;
+      const rank = Math.floor(i / 2) + 1;
+      ox = -Math.cos(ship.angle) * 34 * rank * zoom + Math.cos(ship.angle + Math.PI / 2) * side * 24 * rank * zoom;
+      oy = -Math.sin(ship.angle) * 34 * rank * zoom + Math.sin(ship.angle + Math.PI / 2) * side * 24 * rank * zoom;
+    }
+    const bx = sx + ox;
+    const by = sy + oy;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(ship.angle);
+    const dg = ctx.createLinearGradient(0, -4 * zoom, 0, 4 * zoom);
+    dg.addColorStop(0, '#e8ecf4');
+    dg.addColorStop(1, '#5d6a8a');
+    ctx.fillStyle = dg;
     ctx.beginPath();
-    ctx.ellipse(bx, by - 5 * zoom, 4 * zoom, 2 * zoom, -0.5, 0, Math.PI * 2);
+    ctx.moveTo(8 * zoom, 0);
+    ctx.lineTo(-6 * zoom, 5 * zoom);
+    ctx.lineTo(-4 * zoom, 0);
+    ctx.lineTo(-6 * zoom, -5 * zoom);
+    ctx.closePath();
     ctx.fill();
-    celDisc(ctx, bx, by, 5 * zoom, '#f0d47a', '#b89a3a', '#fff0a8', 1.5);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.8)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#f0d47a';
+    ctx.fillRect(-2 * zoom, -1 * zoom, 6 * zoom, 2 * zoom);
+    ctx.fillStyle = '#ff5a4a';
+    ctx.beginPath();
+    ctx.arc(-5 * zoom, 0, 1.2 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
   mangaText(ctx, 'SS LUMEN ★ YOU', sx, sy + 46 * zoom, 12, '#ffe9a8', 'center');
   if (world.mouseTarget) {
@@ -941,116 +1146,253 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
   }
   ctx.globalAlpha = 1;
 }
-
 function drawCrewFace(ctx, x, y, mood, color) {
-  // Manga face: round face, big anime eyes (white + iris + shine dot),
-  // a hair tuft in the crew colour, and an emotion mark:
-  // bright = star sparkle + smile, steady = flat mouth, low = sweat drop.
-  ctx.fillStyle = '#ffe8c8';
+  // Realistic small portrait: shaded skin, hair mass with strands,
+  // proportioned eyes, nose line, mouth by mood. No anime marks.
+  const g = ctx.createRadialGradient(x - 3, y - 4, 1, x, y, 10);
+  g.addColorStop(0, '#ffe0b8');
+  g.addColorStop(0.7, '#e8b98a');
+  g.addColorStop(1, '#c98f5f');
+  ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, 9, 0, Math.PI * 2);
   ctx.fill();
-  inkStroke(ctx, 1.5);
+  ctx.strokeStyle = 'rgba(20, 16, 12, 0.6)';
+  ctx.lineWidth = 1;
   ctx.stroke();
-  // Hair tuft.
+  // Hair: shaped mass over the crown, in the crew colour, with strands.
   ctx.fillStyle = color || '#8fa8e8';
   ctx.beginPath();
-  ctx.moveTo(x - 9, y - 3);
-  ctx.quadraticCurveTo(x - 6, y - 12, x, y - 9);
-  ctx.quadraticCurveTo(x + 6, y - 12, x + 9, y - 3);
-  ctx.quadraticCurveTo(x + 4, y - 6, x, y - 6);
-  ctx.quadraticCurveTo(x - 4, y - 6, x - 9, y - 3);
+  ctx.moveTo(x - 9, y - 2);
+  ctx.quadraticCurveTo(x - 8, y - 10, x, y - 9.5);
+  ctx.quadraticCurveTo(x + 8, y - 10, x + 9, y - 2);
+  ctx.quadraticCurveTo(x + 5, y - 6, x, y - 6);
+  ctx.quadraticCurveTo(x - 5, y - 6, x - 9, y - 2);
   ctx.fill();
-  // Big eyes.
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.moveTo(x - 4, y - 8);
+  ctx.quadraticCurveTo(x - 2, y - 6, x - 4, y - 4);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y - 8);
+  ctx.quadraticCurveTo(x + 2, y - 6, x + 4, y - 4);
+  ctx.stroke();
+  // Eyes: small, proportioned, with iris, pupil and catchlight.
   for (const ex of [-3.5, 3.5]) {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.ellipse(x + ex, y - 1, 2.4, 3.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + ex, y - 1, 2.1, 1.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3a4a6a';
+    ctx.beginPath();
+    ctx.arc(x + ex, y - 1, 1.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#14101f';
     ctx.beginPath();
-    ctx.arc(x + ex, y - 0.5, 1.5, 0, Math.PI * 2);
+    ctx.arc(x + ex, y - 1, 0.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(x + ex + 0.6, y - 1.6, 0.7, 0, Math.PI * 2);
+    ctx.arc(x + ex + 0.4, y - 1.5, 0.4, 0, Math.PI * 2);
     ctx.fill();
-  }
-  // Mouth by mood.
-  ctx.strokeStyle = '#14101f';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  if (mood === 2) ctx.arc(x, y + 2, 3.5, 0.15 * Math.PI, 0.85 * Math.PI);
-  else if (mood === 0) ctx.arc(x, y + 7, 3.5, 1.15 * Math.PI, 1.85 * Math.PI);
-  else { ctx.moveTo(x - 3, y + 4.5); ctx.lineTo(x + 3, y + 4.5); }
-  ctx.stroke();
-  if (mood === 2) {
-    // Star sparkle of joy.
-    starburst(ctx, x + 11, y - 9, 4, 4, '#f0d47a', false);
-  } else if (mood === 0) {
-    // Sweat drop.
-    ctx.fillStyle = '#7fd4ff';
+    ctx.strokeStyle = 'rgba(40, 28, 16, 0.8)';
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.moveTo(x + 11, y - 11);
-    ctx.quadraticCurveTo(x + 14, y - 6, x + 11, y - 4);
-    ctx.quadraticCurveTo(x + 8, y - 6, x + 11, y - 11);
-    ctx.fill();
+    ctx.moveTo(x + ex - 2, y - 3.8);
+    ctx.lineTo(x + ex + 2, y - 3.8);
+    ctx.stroke();
   }
-}
-
-
-function drawBigCrewFace(ctx, x, y, r, mood, color) {
-  // Large manga portrait: the same face as the HUD, scaled up — round face,
-  // big anime eyes, hair tuft in the crew colour, emotion mark, starburst.
-  starburst(ctx, x, y, r * 1.25, 8, 'rgba(240, 212, 122, 0.18)', false);
-  ctx.fillStyle = '#ffe8c8';
+  // Nose: a single short shadow line.
+  ctx.strokeStyle = 'rgba(120, 70, 40, 0.7)';
+  ctx.lineWidth = 0.9;
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  inkStroke(ctx, 3);
+  ctx.moveTo(x + 0.5, y + 0.5);
+  ctx.lineTo(x - 0.3, y + 2.5);
   ctx.stroke();
+  // Mouth by mood: smile / flat / tired frown.
+  ctx.strokeStyle = '#5a2a1a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  if (mood === 2) ctx.arc(x, y + 2.5, 3, 0.15 * Math.PI, 0.85 * Math.PI);
+  else if (mood === 0) {
+    ctx.moveTo(x - 2.5, y + 5);
+    ctx.quadraticCurveTo(x, y + 3.5, x + 2.5, y + 5);
+  } else {
+    ctx.moveTo(x - 2.5, y + 4.5);
+    ctx.lineTo(x + 2.5, y + 4.5);
+  }
+  ctx.stroke();
+}
+function drawBigCrewFace(ctx, x, y, r, mood, color) {
+  // Realistic portrait: shaded face with cheekbone and jaw shading, hair
+  // with volume and strands, proportioned eyes with irises, nose shading,
+  // lips, ears, neck, and a uniform collar with a rank stripe and name
+  // tape. No anime eyes, no star or sweat-drop marks.
+  const halo = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 1.5);
+  halo.addColorStop(0, 'rgba(127, 212, 255, 0.16)');
+  halo.addColorStop(1, 'rgba(127, 212, 255, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Shoulders + uniform.
+  ctx.fillStyle = '#1e2a44';
+  ctx.beginPath();
+  ctx.moveTo(x - r * 1.15, y + r * 1.9);
+  ctx.quadraticCurveTo(x - r * 1.05, y + r * 0.75, x - r * 0.35, y + r * 0.7);
+  ctx.lineTo(x + r * 0.35, y + r * 0.7);
+  ctx.quadraticCurveTo(x + r * 1.05, y + r * 0.75, x + r * 1.15, y + r * 1.9);
+  ctx.closePath();
+  ctx.fill();
+  // Collar, rank stripe and name tape.
+  ctx.fillStyle = '#2a3a5c';
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.35, y + r * 0.7);
+  ctx.lineTo(x, y + r * 0.95);
+  ctx.lineTo(x + r * 0.35, y + r * 0.7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#f0d47a';
+  ctx.fillRect(x - r * 0.5, y + r * 1.05, r * 0.28, r * 0.08);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = `bold ${Math.max(8, r * 0.18)}px monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ILYA', x + r * 0.45, y + r * 1.1);
+  // Neck with a shadow under the chin.
+  ctx.fillStyle = '#dfa878';
+  ctx.fillRect(x - r * 0.22, y + r * 0.45, r * 0.44, r * 0.45);
+  ctx.fillStyle = 'rgba(120, 60, 30, 0.35)';
+  ctx.fillRect(x - r * 0.22, y + r * 0.45, r * 0.44, r * 0.12);
+  // Face: oval, shaded skin.
+  const fg = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r * 1.05);
+  fg.addColorStop(0, '#ffe3c0');
+  fg.addColorStop(0.6, '#eec39a');
+  fg.addColorStop(1, '#cf9a6a');
+  ctx.fillStyle = fg;
+  ctx.beginPath();
+  ctx.ellipse(x, y - r * 0.05, r * 0.82, r * 0.95, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(30, 20, 12, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Cheek shading.
+  ctx.fillStyle = 'rgba(180, 100, 60, 0.18)';
+  ctx.beginPath();
+  ctx.ellipse(x - r * 0.5, y + r * 0.15, r * 0.22, r * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.5, y + r * 0.15, r * 0.22, r * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Ears.
+  ctx.fillStyle = '#e0aa7a';
+  ctx.beginPath();
+  ctx.ellipse(x - r * 0.82, y, r * 0.1, r * 0.16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.82, y, r * 0.1, r * 0.16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Hair: volume over the crown, side strands, in the crew colour.
   ctx.fillStyle = color || '#8fa8e8';
   ctx.beginPath();
-  ctx.moveTo(x - r, y - r * 0.3);
-  ctx.quadraticCurveTo(x - r * 0.7, y - r * 1.3, x, y - r);
-  ctx.quadraticCurveTo(x + r * 0.7, y - r * 1.3, x + r, y - r * 0.3);
-  ctx.quadraticCurveTo(x + r * 0.45, y - r * 0.65, x, y - r * 0.65);
-  ctx.quadraticCurveTo(x - r * 0.45, y - r * 0.65, x - r, y - r * 0.3);
+  ctx.moveTo(x - r * 0.85, y - r * 0.15);
+  ctx.quadraticCurveTo(x - r * 0.95, y - r * 1.05, x, y - r * 1.0);
+  ctx.quadraticCurveTo(x + r * 0.95, y - r * 1.05, x + r * 0.85, y - r * 0.15);
+  ctx.quadraticCurveTo(x + r * 0.6, y - r * 0.55, x + r * 0.35, y - r * 0.6);
+  ctx.quadraticCurveTo(x, y - r * 0.75, x - r * 0.35, y - r * 0.6);
+  ctx.quadraticCurveTo(x - r * 0.6, y - r * 0.55, x - r * 0.85, y - r * 0.15);
   ctx.fill();
+  // Hair strands.
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.lineWidth = 1.2;
+  for (const [sx0, sx1] of [[-0.5, -0.55], [0, -0.05], [0.5, 0.55]]) {
+    ctx.beginPath();
+    ctx.moveTo(x + sx0 * r, y - r * 0.95);
+    ctx.quadraticCurveTo(x + sx1 * r, y - r * 0.7, x + sx0 * r * 0.9, y - r * 0.55);
+    ctx.stroke();
+  }
+  // Brows.
+  ctx.strokeStyle = '#3a2a1a';
+  ctx.lineWidth = r * 0.05;
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.55, y - r * 0.32);
+  ctx.quadraticCurveTo(x - r * 0.38, y - r * 0.38, x - r * 0.2, y - r * 0.32);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + r * 0.2, y - r * 0.32);
+  ctx.quadraticCurveTo(x + r * 0.38, y - r * 0.38, x + r * 0.55, y - r * 0.32);
+  ctx.stroke();
+  // Eyes: proportioned — white, iris, pupil, catchlight, lash line.
   for (const ex of [-r * 0.38, r * 0.38]) {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.ellipse(x + ex, y - r * 0.1, r * 0.26, r * 0.36, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + ex, y - r * 0.12, r * 0.2, r * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4a6a9a';
+    ctx.beginPath();
+    ctx.arc(x + ex, y - r * 0.12, r * 0.09, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#14101f';
     ctx.beginPath();
-    ctx.arc(x + ex, y - r * 0.05, r * 0.16, 0, Math.PI * 2);
+    ctx.arc(x + ex, y - r * 0.12, r * 0.05, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(x + ex + r * 0.07, y - r * 0.18, r * 0.08, 0, Math.PI * 2);
+    ctx.arc(x + ex + r * 0.035, y - r * 0.16, r * 0.025, 0, Math.PI * 2);
     ctx.fill();
-  }
-  ctx.strokeStyle = '#14101f';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  if (mood === 2) ctx.arc(x, y + r * 0.25, r * 0.38, 0.15 * Math.PI, 0.85 * Math.PI);
-  else if (mood === 0) ctx.arc(x, y + r * 0.75, r * 0.38, 1.15 * Math.PI, 1.85 * Math.PI);
-  else { ctx.moveTo(x - r * 0.32, y + r * 0.48); ctx.lineTo(x + r * 0.32, y + r * 0.48); }
-  ctx.stroke();
-  if (mood === 2) starburst(ctx, x + r * 1.15, y - r, r * 0.45, 4, '#f0d47a', false);
-  else if (mood === 0) {
-    ctx.fillStyle = '#7fd4ff';
+    ctx.strokeStyle = '#2a1a10';
+    ctx.lineWidth = r * 0.04;
     ctx.beginPath();
-    ctx.moveTo(x + r * 1.15, y - r * 1.2);
-    ctx.quadraticCurveTo(x + r * 1.45, y - r * 0.7, x + r * 1.15, y - r * 0.45);
-    ctx.quadraticCurveTo(x + r * 0.85, y - r * 0.7, x + r * 1.15, y - r * 1.2);
+    ctx.moveTo(x + ex - r * 0.2, y - r * 0.22);
+    ctx.quadraticCurveTo(x + ex, y - r * 0.28, x + ex + r * 0.2, y - r * 0.22);
+    ctx.stroke();
+  }
+  // Nose: shading line and tip.
+  ctx.strokeStyle = 'rgba(140, 80, 40, 0.6)';
+  ctx.lineWidth = r * 0.045;
+  ctx.beginPath();
+  ctx.moveTo(x + r * 0.05, y - r * 0.05);
+  ctx.quadraticCurveTo(x - r * 0.02, y + r * 0.2, x - r * 0.06, y + r * 0.32);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(140, 80, 40, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * 0.34, r * 0.09, r * 0.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Lips by mood: smile / flat / tired frown.
+  ctx.strokeStyle = '#7a3428';
+  ctx.lineWidth = r * 0.05;
+  ctx.beginPath();
+  if (mood === 2) ctx.arc(x, y + r * 0.42, r * 0.28, 0.15 * Math.PI, 0.85 * Math.PI);
+  else if (mood === 0) {
+    ctx.moveTo(x - r * 0.24, y + r * 0.62);
+    ctx.quadraticCurveTo(x, y + r * 0.5, x + r * 0.24, y + r * 0.62);
+  } else {
+    ctx.moveTo(x - r * 0.24, y + r * 0.55);
+    ctx.lineTo(x + r * 0.24, y + r * 0.55);
+  }
+  ctx.stroke();
+  // Smile lines, or tired shadow under the eyes.
+  if (mood === 2) {
+    ctx.strokeStyle = 'rgba(140, 80, 40, 0.4)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(x - r * 0.6, y + r * 0.2, r * 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x + r * 0.6, y + r * 0.2, r * 0.12, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (mood === 0) {
+    ctx.fillStyle = 'rgba(90, 50, 30, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(x - r * 0.38, y + r * 0.02, r * 0.16, r * 0.06, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(x + r * 0.38, y + r * 0.02, r * 0.16, r * 0.06, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 }
-
-// ILYA portrait panel: our navigator, big, bottom-left of the flight view.
-// The face is the most memorable element a judge can see at a glance.
 function drawPortrait(ctx, world) {
   if (world.phase !== 'playing' || world.encounter !== null || world.draft !== null
     || world.marketOpen || world.cardsOpen) return; // events are fine: the
@@ -1059,10 +1401,15 @@ function drawPortrait(ctx, world) {
   const y = 150;
   const w = 224;
   const h = 132;
-  ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
+  // Dark glass panel with a soft teal edge.
+  const pg = ctx.createLinearGradient(x, y, x, y + h);
+  pg.addColorStop(0, 'rgba(16, 22, 40, 0.92)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.85)');
+  ctx.fillStyle = pg;
   roundRect(ctx, x, y, w, h, 10);
   ctx.fill();
-  inkStroke(ctx, 2.5);
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.45)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
   const mood = crewMood(world, 'ilya');
   drawBigCrewFace(ctx, x + 48, y + 52, 36, mood, '#7fd4ff');
@@ -1074,8 +1421,8 @@ function drawPortrait(ctx, world) {
   ctx.fillText(`NAVIGATOR · Lv${crewLevel(world, 'ilya')}`, x + 96, y + 52);
   ctx.fillStyle = '#c8d4ff';
   ctx.font = '11px monospace';
-  ctx.fillText(mood === 2 ? 'Mood: bright ★' : mood === 0 ? 'Mood: low — hull/fuel' : 'Mood: steady', x + 96, y + 72);
-  ctx.fillText('Scan 10% faster / Lv', x + 96, y + 90);
+  ctx.fillText(mood === 2 ? 'Mood: bright' : mood === 0 ? 'Mood: low — hull/fuel' : 'Mood: steady', x + 96, y + 72);
+  ctx.fillText(`Needs: Rest ${Math.round(world.needs.ilya.value)}`, x + 96, y + 90);
   const xp = world.crew.ilya.xp % CREW_XP_PER_LEVEL;
   ctx.fillStyle = '#f0d47a';
   ctx.fillText(`XP ${'●'.repeat(xp)}${'○'.repeat(CREW_XP_PER_LEVEL - xp)} · “the tide is with us”`, x + 14, y + 116);
@@ -1086,8 +1433,11 @@ function drawPortrait(ctx, world) {
 function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
   const up = entry?.up === true;
   const cost = card.cost;
-  // Cream manga card, thick ink border, rarity band on top.
-  ctx.fillStyle = selected ? '#fff3c4' : '#fdf6e3';
+  // Cream card with a soft gradient body, thin dark border, rarity band.
+  const cg = ctx.createLinearGradient(x, y, x, y + h);
+  cg.addColorStop(0, selected ? '#fff8dc' : '#fdf6e3');
+  cg.addColorStop(1, selected ? '#f0d47a' : '#e8ddc0');
+  ctx.fillStyle = cg;
   roundRect(ctx, x, y, w, h, 8);
   ctx.fill();
   ctx.fillStyle = RARITY_COLOR[card.rarity] || '#c8d4ff';
@@ -1100,8 +1450,8 @@ function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
   ctx.fill();
   inkStroke(ctx, selected ? 3.5 : 2.5);
   ctx.stroke();
-  // Cost starburst.
-  starburst(ctx, x + 16, y + 16, 11, 5, '#14101f', false);
+  // Cost medallion: dark disc with a gold number.
+  celDisc(ctx, x + 16, y + 16, 11, '#2a2438', '#14101f', '#4a4458', 1.5);
   ctx.fillStyle = '#ffe9a8';
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'center';
@@ -1139,6 +1489,7 @@ function drawMiniCard(ctx, x, y, w, h, card, entry, index, selected) {
 
 function drawHand(ctx, world) {
   if (world.phase !== 'playing' || world.event !== null || world.draft !== null
+    || world.anomaly !== null || world.techOpen || world.logbookOpen
     || world.encounter !== null || world.marketOpen || world.cardsOpen) return;
   const hand = world.cards.hand;
   if (hand.length === 0) return;
@@ -1339,12 +1690,19 @@ function trafficPos(t, time) {
 }
 
 function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
+  // Realistic small craft: gradient hulls, lit windows, container stripes.
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  ctx.globalAlpha = 0.8;
+  ctx.globalAlpha = 0.85;
+  const hullGrad = (c1, c2) => {
+    const g = ctx.createLinearGradient(0, -size * 0.4, 0, size * 0.4);
+    g.addColorStop(0, c1);
+    g.addColorStop(1, c2);
+    return g;
+  };
   if (kind === 'liner') {
-    ctx.fillStyle = '#e8eeff';
+    ctx.fillStyle = hullGrad('#f4f6ff', '#8a94a8');
     ctx.beginPath();
     ctx.moveTo(size, 0);
     ctx.lineTo(-size, size * 0.28);
@@ -1352,23 +1710,30 @@ function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
     ctx.lineTo(-size, -size * 0.28);
     ctx.closePath();
     ctx.fill();
-    inkStroke(ctx, 2);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.7)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#f0d47a';
+    // Row of lit passenger windows.
+    ctx.fillStyle = '#ffd94d';
     for (let i = 0; i < 4; i++) {
       ctx.beginPath();
-      ctx.arc(-size * 0.4 + i * size * 0.3, 0, 2, 0, Math.PI * 2);
+      ctx.arc(-size * 0.4 + i * size * 0.3, 0, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'freighter') {
-    ctx.fillStyle = '#c9b48a';
+    ctx.fillStyle = hullGrad('#d8c49a', '#7a6a48');
     ctx.fillRect(-size, -size * 0.3, size * 2, size * 0.6);
-    inkStroke(ctx, 2);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.7)';
+    ctx.lineWidth = 1.2;
     ctx.strokeRect(-size, -size * 0.3, size * 2, size * 0.6);
-    ctx.fillStyle = '#e85d3c';
+    // Shaded container blocks.
+    ctx.fillStyle = '#b84a30';
     ctx.fillRect(-size * 0.5, -size * 0.3, size * 0.4, size * 0.6);
-    ctx.fillStyle = '#4fc4b8';
+    ctx.fillStyle = '#3a8a80';
     ctx.fillRect(size * 0.1, -size * 0.3, size * 0.4, size * 0.6);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.fillRect(-size * 0.5, -size * 0.3, size * 0.4, size * 0.12);
+    ctx.fillRect(size * 0.1, -size * 0.3, size * 0.4, size * 0.12);
     ctx.fillStyle = '#f0d47a';
     ctx.beginPath();
     ctx.moveTo(size, 0);
@@ -1376,10 +1741,8 @@ function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
     ctx.lineTo(size * 0.7, -size * 0.25);
     ctx.closePath();
     ctx.fill();
-    inkStroke(ctx, 2);
-    ctx.stroke();
   } else if (kind === 'warship') {
-    ctx.fillStyle = '#5d5a6a';
+    ctx.fillStyle = hullGrad('#7a7688', '#2e2c38');
     ctx.beginPath();
     ctx.moveTo(size, 0);
     ctx.lineTo(size * 0.4, size * 0.3);
@@ -1389,8 +1752,10 @@ function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
     ctx.lineTo(size * 0.4, -size * 0.3);
     ctx.closePath();
     ctx.fill();
-    inkStroke(ctx, 2);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.7)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
+    // Turret + red running light.
     ctx.fillStyle = '#ff6b5e';
     ctx.beginPath();
     ctx.moveTo(0, -size * 0.3);
@@ -1398,8 +1763,12 @@ function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
     ctx.lineTo(0, size * 0.3);
     ctx.closePath();
     ctx.fill();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(size * 0.6, 0, 1.6, 0, Math.PI * 2);
+    ctx.fill();
   } else { // patrol
-    ctx.fillStyle = '#8fd4ff';
+    ctx.fillStyle = hullGrad('#bfe0ff', '#4a6a9a');
     ctx.beginPath();
     ctx.moveTo(size, 0);
     ctx.lineTo(-size * 0.7, size * 0.5);
@@ -1407,13 +1776,17 @@ function drawTrafficShip(ctx, x, y, angle, kind, size, zoom) {
     ctx.lineTo(-size * 0.7, -size * 0.5);
     ctx.closePath();
     ctx.fill();
-    inkStroke(ctx, 2);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.7)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
   ctx.globalAlpha = 1;
 }
-
 function drawTraffic(ctx, world, camX, camY, zoom) {
   for (const t of world.traffic) {
     const pos = trafficPos(t, world.time);
@@ -1482,47 +1855,56 @@ function drawBlackHole(ctx, world, camX, camY, zoom) {
   ctx.arc(sx, sy, BLACKHOLE.pullRange * zoom, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
-  // Accretion disc: flat orange ellipse + yellow inner ellipse, ink edges.
-  ctx.fillStyle = '#ff9a2a';
+  // Accretion disc: a glowing gradient ellipse, fading outward.
+  const disc = ctx.createRadialGradient(sx, sy, r * 0.4, sx, sy, r * 1.7);
+  disc.addColorStop(0, 'rgba(255, 180, 60, 0.9)');
+  disc.addColorStop(0.5, 'rgba(255, 120, 40, 0.45)');
+  disc.addColorStop(1, 'rgba(255, 120, 40, 0)');
+  ctx.fillStyle = disc;
   ctx.beginPath();
   ctx.ellipse(sx, sy, r * 1.7, r * 0.55, -0.2, 0, Math.PI * 2);
   ctx.fill();
-  inkStroke(ctx, 2.5);
-  ctx.stroke();
-  ctx.fillStyle = '#ffd94d';
+  // Bright approaching side (doppler beaming) and the thin photon ring.
+  ctx.strokeStyle = 'rgba(255, 220, 140, 0.85)';
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.ellipse(sx, sy, r * 1.25, r * 0.4, -0.2, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.ellipse(sx, sy, r * 1.35, r * 0.45, -0.2, Math.PI * 0.9, Math.PI * 1.6);
+  ctx.stroke();
   // Light-bending arcs above and below the hole.
-  ctx.strokeStyle = 'rgba(255, 217, 77, 0.8)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(255, 217, 77, 0.5)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(sx, sy - r * 0.4, r * 1.1, Math.PI * 1.15, Math.PI * 1.85);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(sx, sy + r * 0.4, r * 1.1, Math.PI * 0.15, Math.PI * 0.85);
   ctx.stroke();
-  // The hole itself: flat black disc, ink outline, tiny white rim.
+  // The hole itself: black disc with a bright photon rim.
   ctx.fillStyle = '#000000';
   ctx.beginPath();
   ctx.arc(sx, sy, r * 0.62, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = 'rgba(255, 240, 200, 0.9)';
   ctx.lineWidth = 2;
   ctx.stroke();
   mangaText(ctx, 'VOID MAW — BLACK HOLE — KEEP CLEAR', sx, sy + r * 1.9, 13, '#ff6b5e', 'center');
 }
-
 function drawPulsar(ctx, world, camX, camY, zoom) {
   const ps = world.pulsar;
   const sx = (ps.x - camX) * zoom + VIEW_W / 2;
   const sy = (ps.y - camY) * zoom + VIEW_H / 2;
   const r = ps.size * zoom;
   if (sx < -600 || sx > VIEW_W + 600 || sy < -600 || sy > VIEW_H + 600) return;
-  // Twin beams sweep with the mission clock (deterministic).
+  // Twin beams sweep with the mission clock (deterministic), fading
+  // from bright at the star to nothing at the beam's end.
   const beamAngle = world.time * PULSAR.beamSpeed;
   for (const dir of [beamAngle, beamAngle + Math.PI]) {
-    ctx.fillStyle = 'rgba(168, 232, 240, 0.35)';
+    const bx = sx + Math.cos(dir) * PULSAR.beamLen * zoom;
+    const by = sy + Math.sin(dir) * PULSAR.beamLen * zoom;
+    const bg = ctx.createLinearGradient(sx, sy, bx, by);
+    bg.addColorStop(0, 'rgba(168, 232, 240, 0.5)');
+    bg.addColorStop(1, 'rgba(168, 232, 240, 0)');
+    ctx.fillStyle = bg;
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.lineTo(sx + Math.cos(dir - 0.05) * PULSAR.beamLen * zoom, sy + Math.sin(dir - 0.05) * PULSAR.beamLen * zoom);
@@ -1530,11 +1912,18 @@ function drawPulsar(ctx, world, camX, camY, zoom) {
     ctx.closePath();
     ctx.fill();
   }
-  celDisc(ctx, sx, sy, r, '#e8f4ff', '#5d7fd4', '#ffffff', 3);
-  starburst(ctx, sx, sy, r * 1.8, 4, 'rgba(255, 255, 255, 0.5)', false);
+  // The star itself: a glowing white-blue core.
+  const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 1.8);
+  sg.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+  sg.addColorStop(0.4, 'rgba(200, 230, 255, 0.5)');
+  sg.addColorStop(1, 'rgba(200, 230, 255, 0)');
+  ctx.fillStyle = sg;
+  ctx.beginPath();
+  ctx.arc(sx, sy, r * 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  celDisc(ctx, sx, sy, r, '#e8f4ff', '#5d7fd4', '#ffffff', 2);
   mangaText(ctx, 'LANTERN STAR — PULSAR — BEAMS BURN', sx, sy + r + 16, 12, '#a8e8f0', 'center');
 }
-
 function drawScannables(ctx, world, camX, camY, zoom) {
   for (const b of world.scannables) {
     const sx = (b.x - camX) * zoom + VIEW_W / 2;
@@ -1546,12 +1935,25 @@ function drawScannables(ctx, world, camX, camY, zoom) {
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(0.5);
-      ctx.fillStyle = '#8a8fa8';
+      const hg = ctx.createLinearGradient(-r * 1.4, 0, r * 1.4, 0);
+      hg.addColorStop(0, '#6a7088');
+      hg.addColorStop(0.5, '#9aa0b8');
+      hg.addColorStop(1, '#4a5068');
+      ctx.fillStyle = hg;
       ctx.fillRect(-r * 1.4, -r * 0.4, r * 1.1, r * 0.8);
       ctx.fillRect(r * 0.3, -r * 0.4, r * 1.1, r * 0.8);
       inkStroke(ctx, 2);
       ctx.strokeRect(-r * 1.4, -r * 0.4, r * 1.1, r * 0.8);
       ctx.strokeRect(r * 0.3, -r * 0.4, r * 1.1, r * 0.8);
+      // Panel seams on the wreck plates.
+      ctx.strokeStyle = 'rgba(20, 22, 36, 0.6)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -r * 0.4);
+      ctx.lineTo(-r * 0.9, r * 0.4);
+      ctx.moveTo(r * 0.8, -r * 0.4);
+      ctx.lineTo(r * 0.8, r * 0.4);
+      ctx.stroke();
       ctx.fillStyle = '#ff6b5e';
       ctx.beginPath();
       ctx.arc(0, 0, 3, 0, Math.PI * 2);
@@ -1577,17 +1979,36 @@ function drawScannables(ctx, world, camX, camY, zoom) {
 }
 
 function drawRelayAndBeacons(ctx, world, camX, camY, zoom) {
-  // Chart Relay: a lit gold starburst on its world, with a payout label.
+  // Chart Relay: a lit gold glow on its world, with a payout label — and
+  // the colony domes once the relay has grown into a colony.
   if (world.relay) {
     const p = world.planets.find((pl) => pl.id === world.relay.planetId);
     if (p) {
       const sx = (p.x - camX) * zoom + VIEW_W / 2;
       const sy = (p.y - camY) * zoom + VIEW_H / 2;
       if (sx > -160 && sx < VIEW_W + 160 && sy > -160 && sy < VIEW_H + 160) {
-        // Starburst on the planet's left edge (top of the disc hides
+        // Glow on the planet's left edge (top of the disc hides
         // behind the HUD in the 3x cover shot) with the label above it.
         starburst(ctx, sx - p.size * zoom - 26, sy, 16, 6, '#f0d47a', true);
-        mangaText(ctx, '★ CHART RELAY +15cr/Sol', sx - p.size * zoom - 26, sy - 28, 13, '#f0d47a', 'center');
+        const relayLabel = world.colony
+          ? `★ COLONY Lv${world.colony.level} +${RELAY_TRICKLE * world.colony.level}cr/Sol`
+          : '★ CHART RELAY +15cr/Sol';
+        mangaText(ctx, relayLabel, sx - p.size * zoom - 26, sy - 28, 13, '#f0d47a', 'center');
+        if (world.colony) {
+          // Three lit domes on the planet's lower-left rim.
+          for (let i = 0; i < 3; i++) {
+            const dx = sx - p.size * zoom * 0.55 + i * 16 * zoom;
+            const dy = sy + p.size * zoom * 0.78;
+            ctx.fillStyle = '#f0d47a';
+            ctx.beginPath();
+            ctx.arc(dx, dy, 5 * zoom, Math.PI, 0);
+            ctx.fill();
+            ctx.fillStyle = '#fff0a8';
+            ctx.beginPath();
+            ctx.arc(dx, dy, 2 * zoom, Math.PI, 0);
+            ctx.fill();
+          }
+        }
       }
     }
   }
@@ -1610,15 +2031,48 @@ function drawRelayAndBeacons(ctx, world, camX, camY, zoom) {
   }
 }
 
+// Wreck sites: broken hulls adrift, gold while salvageable (Z), grey once
+// their blueprint has been recovered.
+function drawWrecks(ctx, world, camX, camY, zoom) {
+  for (const w of world.wrecks || []) {
+    const sx = (w.x - camX) * zoom + VIEW_W / 2;
+    const sy = (w.y - camY) * zoom + VIEW_H / 2;
+    if (sx < -80 || sx > VIEW_W + 80 || sy < -80 || sy > VIEW_H + 80) continue;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(0.4);
+    ctx.fillStyle = w.salvaged ? '#5d6a8a' : '#c9a86a';
+    ctx.fillRect(-14, -4, 12, 8);
+    ctx.fillRect(4, -4, 12, 8);
+    ctx.strokeStyle = 'rgba(12, 14, 24, 0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-14, -4, 12, 8);
+    ctx.strokeRect(4, -4, 12, 8);
+    ctx.restore();
+    if (!w.salvaged) {
+      ctx.fillStyle = '#ff6b5e';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    mangaText(ctx, w.salvaged ? `✓ ${w.name}` : `${w.name} — Z to salvage`, sx, sy + 24, 11, w.salvaged ? '#8fe8dd' : '#f0d47a', 'center');
+  }
+}
+
 function drawHud(ctx, world) {
-  // Four-row top bar: row 1 title/objective + CHART CLOCK + fuel/hull,
+  // Five-row top bar: row 1 title/objective + CHART CLOCK + fuel/hull,
   // row 2 all seven resources + credits / score / sol / Echoes / discoveries
   // / worlds, row 3 crew faces + market ticker + deck info, row 4 the v5
-  // systems strip (streak / fragments / power / relay / beacons).
-  ctx.fillStyle = 'rgba(5, 8, 18, 0.82)';
-  ctx.fillRect(0, 0, VIEW_W, 118);
+  // systems strip (streak / fragments / power / relay / beacons), row 5
+  // the v6 systems strip (colony / guild / tech / blueprints / drones /
+  // medals / best price / refinery).
+  const pg = ctx.createLinearGradient(0, 0, 0, 140);
+  pg.addColorStop(0, 'rgba(12, 16, 32, 0.92)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.82)');
+  ctx.fillStyle = pg;
+  ctx.fillRect(0, 0, VIEW_W, 140);
   ctx.fillStyle = INK;
-  ctx.fillRect(0, 118, VIEW_W, 2);
+  ctx.fillRect(0, 140, VIEW_W, 2);
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
@@ -1701,22 +2155,43 @@ function drawHud(ctx, world) {
     14, 110,
   );
 
+  // Row 5 (v6): colony, Guild standing, tech, blueprints, drones, medals,
+  // best per-world price, refinery — the breadth systems at a glance.
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f0d47a';
+  const colonyText = colonyLine(world);
+  ctx.fillText(colonyText, 14, 132);
+  let r5x = 14 + ctx.measureText(colonyText).width + 24;
+  ctx.fillStyle = '#8fe8dd';
+  const guildText = guildLine(world);
+  ctx.fillText(guildText, r5x, 132);
+  r5x += ctx.measureText(guildText).width + 24;
+  ctx.fillStyle = '#e8eeff';
+  const r5mid = `TECH ${(world.techOwned || []).length}/6 · ${blueprintLine(world)} · DRONES ${world.droneFormation} ×${world.drones || 0} · MEDALS ${medalCount(world)}/8`;
+  ctx.fillText(r5mid, r5x, 132);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffb347';
+  const r5right = `${world.priceBoost ? `BEST ${world.priceBoost.key.toUpperCase()} ×1.8 · ` : ''}${refineryLine(world)}`;
+  ctx.fillText(r5right, VIEW_W - 14, 132);
+  ctx.textAlign = 'left';
+
   // MOTH RUN banner: the timed comet chase, big and gold under the HUD.
   if (world.mothRun !== null && !world.mothCaught) {
     const left = Math.max(0, Math.ceil(world.mothRun.until - world.time));
     ctx.fillStyle = 'rgba(240, 212, 122, 0.92)';
-    ctx.fillRect(0, 118, VIEW_W, 24);
+    ctx.fillRect(0, 140, VIEW_W, 24);
     ctx.fillStyle = '#101018';
     ctx.font = 'bold 14px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`☄ MOTH RUN — CATCH THE COMET MOTH · ${left}s LEFT · +150 CR ☄`, VIEW_W / 2, 130);
+    ctx.fillText(`☄ MOTH RUN — CATCH THE COMET MOTH · ${left}s LEFT · +150 CR ☄`, VIEW_W / 2, 152);
     ctx.textAlign = 'left';
   }
 
   if (world.flare.state !== 'quiet') {
     const warn = world.flare.state === 'warning';
     ctx.fillStyle = warn ? 'rgba(255, 170, 40, 0.9)' : 'rgba(255, 80, 50, 0.9)';
-    const fy = world.mothRun !== null && !world.mothCaught ? 142 : 118;
+    const fy = world.mothRun !== null && !world.mothCaught ? 164 : 140;
     ctx.fillRect(0, fy, VIEW_W, 24);
     ctx.fillStyle = '#101018';
     ctx.font = 'bold 13px monospace';
@@ -1731,13 +2206,13 @@ function drawHud(ctx, world) {
     ctx.font = 'bold 15px monospace';
     const w = ctx.measureText(world.toast.text).width + 28;
     ctx.fillStyle = 'rgba(5, 8, 18, 0.8)';
-    roundRect(ctx, (VIEW_W - w) / 2, 150, w, 30, 6);
+    roundRect(ctx, (VIEW_W - w) / 2, 172, w, 30, 6);
     ctx.fill();
     inkStroke(ctx, 2.5);
     ctx.stroke();
     ctx.fillStyle = '#8fe8dd';
     ctx.textAlign = 'center';
-    ctx.fillText(world.toast.text, VIEW_W / 2, 165);
+    ctx.fillText(world.toast.text, VIEW_W / 2, 187);
   }
 
   // Docked upgrade strip: seven upgrades, keys 1-7, plus the market key.
@@ -1765,7 +2240,7 @@ function drawHud(ctx, world) {
 
 function drawLog(ctx, world) {
   const x = VIEW_W - 350;
-  const y = 130; // below the 4-row HUD (118) + banners
+  const y = 152; // below the 5-row HUD (140) + banners
   const w = 336;
   const wrap = (text, maxLen) => {
     const words = text.split(' ');
@@ -1841,7 +2316,7 @@ function drawHints(ctx, world) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   const near = nearestPlanet(world, SCAN_RANGE_PAD);
-  let hint = 'WASD thrust · SPACE brake · click target · M map · P pause · T market · F pulse · G relay · J beacon · Y power · 1-5 play a card · C deck · U mute';
+  let hint = 'WASD thrust · SPACE brake · E scan · M map · T market · F pulse · G relay · J beacon · Y power · 1-5 card · C deck · H help · I tech · L log · O drones · Q refinery · Z salvage';
   if (world.event !== null) hint = 'Press 1 or 2 to choose';
   else if (near && !near.planet.surveyed && world.scan === null) {
     hint = `Press E to scan ${near.planet.name} — ${near.planet.kind}${near.planet.echo ? ' ♪ ECHO here' : ''}`;
@@ -2023,7 +2498,12 @@ function drawMap(ctx, world) {
       ctx.fill();
       ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`★ CHART RELAY ${rp.name} +15cr/Sol`, rx, ry + 26);
+      const relayLabel = world.colony
+        ? `★ COLONY ${rp.name} Lv${world.colony.level} +${RELAY_TRICKLE * world.colony.level}cr/Sol`
+        : `★ CHART RELAY ${rp.name} +15cr/Sol`;
+      // Above the planet: the name/kind lines sit below it (py-3/py+10),
+      // so a label at ry+26 would strike through them.
+      ctx.fillText(relayLabel, rx, ry - 22);
       ctx.textAlign = 'left';
     }
   }
@@ -2040,6 +2520,14 @@ function drawMap(ctx, world) {
     ctx.fill();
     ctx.font = '11px monospace';
     ctx.fillText(`◆ ${b.name}`, bx + 8, by + 4);
+  }
+  // Wreck sites on the map (gold while salvageable, grey once done).
+  for (const w of world.wrecks || []) {
+    const [wx, wy] = toMap(w.x, w.y);
+    ctx.fillStyle = w.salvaged ? '#5d6a8a' : '#f0d47a';
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${w.salvaged ? '✓' : '✚'} ${w.name}`, wx + 7, wy + 4);
   }
   // Black hole, pulsar, twin sun, bonus surveyables, traffic — labelled.
   const [bhX, bhY] = toMap(world.blackhole.x, world.blackhole.y);
@@ -2131,7 +2619,7 @@ function drawMap(ctx, world) {
   ctx.font = '12px monospace';
   ctx.fillStyle = '#c8d4ff';
   const priceLine = RESOURCES.map((r) => `${r.label} ${marketPrice(world, r.key)}`).join(' · ');
-  ctx.fillText(`FUEL ${Math.round(world.ship.fuel)}%   HULL ${Math.round(world.ship.hull)}%   WORLDS ${world.surveyedCount}/20   ♪ ECHO ${world.echoShards}/9   ◆ ${world.credits} cr   SCORE ${scoreOf(world)}   SOL ${solOf(world)}/48`, 24, VIEW_H - 48);
+  ctx.fillText(`FUEL ${Math.round(world.ship.fuel)}%   HULL ${Math.round(world.ship.hull)}%   WORLDS ${world.surveyedCount}/20   ♪ ECHO ${world.echoShards}/9   ◆ ${world.credits} cr   SCORE ${scoreOf(world)}   SOL ${solOf(world)}/48   GUILD ${world.guildRep}   TECH ${(world.techOwned || []).length}/6   BLUEPRINTS ${(world.blueprints || []).length}/3`, 24, VIEW_H - 48);
   ctx.fillStyle = '#f0d47a';
   ctx.fillText(`MARKET ${priceLine}`, 24, VIEW_H - 30);
   ctx.fillStyle = '#c8d4ff';
@@ -2291,6 +2779,308 @@ function overlay(ctx, title, lines, accent) {
   });
 }
 
+// --- v6 panels: title scene, help screen, tech tree, logbook, anomaly ---
+function drawTitleScreen(ctx, world) {
+  // The title screen is a scene, not a panel: a giant planet on the
+  // right, the detailed ship crossing it, the logo treatment, and two
+  // buttons — the tutorial lives on its own screen (H / HOW TO PLAY).
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.45)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  // Giant Ossa-7 on the right: bands + Great Spot + terminator + ring.
+  const px = 960;
+  const py = 330;
+  const pr = 250;
+  celDisc(ctx, px, py, pr, '#e8a860', '#8a5a28', '#ffb347', 3);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(px, py, pr, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(138, 90, 40, 0.55)';
+  for (let i = 0; i < 4; i++) {
+    const by = py - pr + (0.2 + i * 0.22) * pr * 2;
+    ctx.fillRect(px - pr, by - pr * 0.07, pr * 2, pr * 0.14);
+  }
+  ctx.fillStyle = '#ff6b3c';
+  ctx.beginPath();
+  ctx.ellipse(px + pr * 0.3, py + pr * 0.25, pr * 0.34, pr * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffb347';
+  ctx.beginPath();
+  ctx.ellipse(px + pr * 0.3, py + pr * 0.25, pr * 0.18, pr * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const tg = ctx.createRadialGradient(px + pr * 0.7, py + pr * 0.6, pr * 0.1, px + pr * 0.7, py + pr * 0.6, pr * 1.4);
+  tg.addColorStop(0, 'rgba(2, 4, 12, 0.55)');
+  tg.addColorStop(0.6, 'rgba(2, 4, 12, 0.2)');
+  tg.addColorStop(1, 'rgba(2, 4, 12, 0)');
+  ctx.fillStyle = tg;
+  ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(240, 220, 180, 0.6)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(px, py, pr * 1.55, pr * 0.42, -0.3, 0, Math.PI * 2);
+  ctx.stroke();
+  // Hero ship: the detailed survey vessel, large, crossing the planet.
+  drawDetailedShip(ctx, 640, 470, -0.35, 2.4, world, true);
+  // Logo treatment: gold gradient, soft shadow, generous tracking.
+  const lg = ctx.createLinearGradient(120, 0, 760, 0);
+  lg.addColorStop(0, '#ffd94d');
+  lg.addColorStop(0.5, '#fff3c4');
+  lg.addColorStop(1, '#ffb347');
+  ctx.font = 'bold 64px monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = lg;
+  ctx.fillText('LUMEN DRIFT', 120, 130);
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText('— THE FIRST CHART —', 124, 176);
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '16px monospace';
+  ctx.fillText('Recover the 9 Echoes of the First Crew. Survey all 20 worlds.', 124, 216);
+  ctx.fillText('Bring their voices home by Sol 48 — your deck is your ship.', 124, 242);
+  const bestLine = world.bestRun
+    ? `Best run: score ${world.bestRun.score} · ${world.bestRun.worlds}/20 worlds · ${world.bestRun.echoes}/9 Echoes`
+    : 'No run yet — your first flight writes the record';
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText(bestLine, 124, 282);
+  // Buttons: LAUNCH (Enter / click) and HOW TO PLAY (H / click).
+  ctx.fillStyle = 'rgba(240, 212, 122, 0.92)';
+  roundRect(ctx, 120, 560, 420, 56, 10);
+  ctx.fill();
+  ctx.fillStyle = '#101018';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('▶  PRESS ENTER TO LAUNCH', 330, 589);
+  ctx.fillStyle = 'rgba(5, 8, 18, 0.75)';
+  roundRect(ctx, 440, 640, 400, 50, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.7)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('HOW TO PLAY  (H)', 640, 666);
+  ctx.textAlign = 'left';
+}
+
+function drawHelpScreen(ctx, world) {
+  // The tutorial on its own screen: it never covers the title anymore.
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.8)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const px = 190;
+  const py = 70;
+  const pw = 900;
+  const ph = 580;
+  const pg = ctx.createLinearGradient(px, py, px, py + ph);
+  pg.addColorStop(0, 'rgba(16, 22, 40, 0.97)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.95)');
+  ctx.fillStyle = pg;
+  roundRect(ctx, px, py, pw, ph, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 30px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HOW TO PLAY', VIEW_W / 2, py + 40);
+  const lines = [
+    'MISSION — recover the 9 Echoes of the First Crew, survey all 20 worlds,',
+    'and dock home before Sol 48. Hull 0, fuel 0, or the deadline ends the run.',
+    '',
+    'WASD / arrows — thrust & steer      SPACE — brake      Click — mark a target',
+    'E — scan a world up close      M — system map      P — pause      R — restart',
+    'T — market & rooms (at station)      F — pulse (once per run)',
+    'G — plant Chart Relay on a surveyed world      J — drop a named beacon',
+    'Y — route power (ENGINE / SHIELD / SCANNER)      O — drone formation',
+    'Q — refine at the station      Z — salvage a wreck      I — tech tree',
+    'L — captain’s logbook & medals      C — card collection',
+    '1-5 — play a card      X — end turn in combat      0 — flee a fight',
+    'B — remove a card (station)      N — upgrade a card (station)',
+    '1-7 — station upgrades / sell in the market      U — mute      V — volume',
+    '',
+    'SYSTEMS — cards & drafts, crew & rooms, market & Guild standing,',
+    'refinery, tech tree, blueprints from wrecks, anomalies, colonies,',
+    'beacons, the MOTH RUN comet chase, and 8 medals to earn.',
+    '',
+    'Press any key or click to return to the title',
+  ];
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '15px monospace';
+  lines.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, py + 78 + i * 24));
+}
+
+function drawTechPanel(ctx, world) {
+  if (!world.techOpen || world.phase !== 'playing') return;
+  const px = 150;
+  const py = 130;
+  const pw = 980;
+  const ph = 460;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.6)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const pg = ctx.createLinearGradient(px, py, px, py + ph);
+  pg.addColorStop(0, 'rgba(16, 22, 40, 0.97)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.95)');
+  ctx.fillStyle = pg;
+  roundRect(ctx, px, py, pw, ph, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('◆ TECH TREE ◆', VIEW_W / 2, py + 36);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '14px monospace';
+  ctx.fillText('Press 1-6 to research a node · I to close', VIEW_W / 2, py + 66);
+  ctx.textAlign = 'left';
+  TECH_NODES.forEach((node, i) => {
+    const bx = px + 30;
+    const by = py + 90 + i * 56;
+    const owned = (world.techOwned || []).includes(node.id);
+    ctx.fillStyle = owned ? 'rgba(143, 232, 221, 0.16)' : 'rgba(120, 130, 160, 0.08)';
+    roundRect(ctx, bx, by, pw - 60, 48, 8);
+    ctx.fill();
+    ctx.strokeStyle = owned ? 'rgba(143, 232, 221, 0.7)' : 'rgba(120, 130, 160, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = owned ? '#8fe8dd' : '#e8eeff';
+    ctx.font = 'bold 15px monospace';
+    ctx.fillText(`[${i + 1}] ${node.name} — ${node.desc}`, bx + 16, by + 24);
+    const costParts = Object.entries(node.cost).map(([k, v]) => (k === 'cr' ? `${v}cr` : `${v} ${k.toUpperCase()}`));
+    ctx.fillStyle = owned ? '#8fe8dd' : '#f0d47a';
+    ctx.font = '13px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(owned ? 'OWNED ✓' : costParts.join(' + '), bx + pw - 76, by + 24);
+    ctx.textAlign = 'left';
+  });
+  ctx.fillStyle = '#7f8fc9';
+  ctx.font = '12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('Each node is a real passive: scan speed, thrust, hull damage, sell prices, discoveries, crew XP.', VIEW_W / 2, py + ph - 18);
+  ctx.textAlign = 'left';
+}
+
+function drawLogbookPanel(ctx, world) {
+  if (!world.logbookOpen || (world.phase !== 'playing' && world.phase !== 'title')) return;
+  const px = 150;
+  const py = 110;
+  const pw = 980;
+  const ph = 500;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.6)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const pg = ctx.createLinearGradient(px, py, px, py + ph);
+  pg.addColorStop(0, 'rgba(16, 22, 40, 0.97)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.95)');
+  ctx.fillStyle = pg;
+  roundRect(ctx, px, py, pw, ph, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(143, 232, 221, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#f0d47a';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('◆ CAPTAIN’S LOGBOOK ◆', VIEW_W / 2, py + 36);
+  ctx.fillStyle = '#c8d4ff';
+  ctx.font = '14px monospace';
+  ctx.fillText('Every entry is priced — the log is the record of the run · L to close', VIEW_W / 2, py + 66);
+  // Left: the priced log, latest entries.
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('PRICED LOG', px + 30, py + 100);
+  ctx.font = '12px monospace';
+  world.log.slice(-12).forEach((entry, i) => {
+    const text = entry.text.length > 62 ? entry.text.slice(0, 59) + '…' : entry.text; // keep clear of the medals column at px+600
+    ctx.fillStyle = '#7f8fc9';
+    ctx.fillText(formatTime(entry.t), px + 30, py + 126 + i * 26);
+    ctx.fillStyle = '#dfe8ff';
+    ctx.fillText(text, px + 86, py + 126 + i * 26);
+  });
+  // Right: the medals.
+  const mx = px + 600;
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText(`MEDALS ${medalCount(world)}/8`, mx, py + 100);
+  ctx.font = '12px monospace';
+  computeMedals(world).forEach((m, i) => {
+    const y = py + 126 + i * 40;
+    ctx.fillStyle = m.done ? '#f0d47a' : '#5d6a8a';
+    ctx.fillText(m.done ? `✓ ${m.name}` : `· ${m.name}`, mx, y);
+    ctx.fillStyle = m.done ? '#dfe8ff' : '#7f8fc9';
+    ctx.font = '11px monospace';
+    ctx.fillText(m.desc, mx, y + 16);
+    ctx.font = '12px monospace';
+  });
+}
+
+function drawAnomalyPanel(ctx, world) {
+  if (world.anomaly === null) return;
+  const def = world.anomaly.def;
+  const panelW = 660;
+  const panelH = 200;
+  const px = 60;
+  const panelCx = px + panelW / 2;
+  const py = 440;
+  ctx.fillStyle = 'rgba(3, 5, 12, 0.55)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const pg = ctx.createLinearGradient(px, py, px, py + panelH);
+  pg.addColorStop(0, 'rgba(16, 22, 40, 0.95)');
+  pg.addColorStop(1, 'rgba(5, 8, 18, 0.92)');
+  ctx.fillStyle = pg;
+  roundRect(ctx, px, py, panelW, panelH, 12);
+  ctx.fill();
+  ctx.strokeStyle = '#8fe8dd';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#8fe8dd';
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`◆ ANOMALY — ${def.title} ◆`, panelCx, py + 34);
+  ctx.fillStyle = '#dfe8ff';
+  ctx.font = '15px monospace';
+  const words = def.text.split(' ');
+  const lines = [''];
+  for (const word of words) {
+    const cur = lines[lines.length - 1];
+    if (cur.length === 0) lines[lines.length - 1] = word;
+    else if (cur.length + 1 + word.length <= 62) lines[lines.length - 1] = `${cur} ${word}`;
+    else lines.push(word);
+  }
+  lines.slice(0, 2).forEach((line, i) => {
+    ctx.fillText(line, panelCx, py + 70 + i * 20);
+  });
+  def.choices.forEach((c, i) => {
+    const bx = px + 40 + i * (panelW / 2 - 20);
+    const by = py + 120;
+    ctx.fillStyle = 'rgba(143, 232, 221, 0.15)';
+    roundRect(ctx, bx, by, panelW / 2 - 60, 72, 8);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(143, 232, 221, 0.6)';
+    ctx.stroke();
+    ctx.fillStyle = '#8fe8dd';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText(`[${i + 1}] ${c.label}`, bx + (panelW / 2 - 60) / 2, by + 26);
+    ctx.fillStyle = '#c8d4ff';
+    ctx.font = '13px monospace';
+    ctx.fillText(c.desc, bx + (panelW / 2 - 60) / 2, by + 52);
+  });
+}
+
 export function render(ctx, world, input) {
   // Staged cover shots zoom in on one huge planet (v5: Ossa-7 fills the
   // frame); normal play is zoom 1.
@@ -2324,6 +3114,7 @@ export function render(ctx, world, input) {
   drawPulsar(ctx, world, camX, camY, zoom);
   drawScannables(ctx, world, camX, camY, zoom);
   drawRelayAndBeacons(ctx, world, camX, camY, zoom);
+  drawWrecks(ctx, world, camX, camY, zoom);
   drawTraffic(ctx, world, camX, camY, zoom);
   drawMeteors(ctx, world, camX, camY, zoom);
   drawShip(ctx, world, camX, camY, zoom, input);
@@ -2359,45 +3150,39 @@ export function render(ctx, world, input) {
     drawLog(ctx, world);
     return;
   }
-  drawHud(ctx, world);
-  if (!world.encounter) drawLog(ctx, world); // the encounter panel is opaque;
-  drawPortrait(ctx, world); // hiding the log behind it avoids the v4 bleed
-  drawHints(ctx, world);
-  drawEvent(ctx, world);
-  drawMarket(ctx, world);
-  drawDraft(ctx, world);
-  drawEncounter(ctx, world);
-  drawCardsView(ctx, world);
-  drawHand(ctx, world);
-  drawFx(ctx, world, camX, camY, zoom);
+  // The title screen draws its own scene (drawTitleScreen below): the
+  // HUD/log/portrait/hints would show through its dim and strike across
+  // the logo, so they are skipped on title.
+  if (world.phase !== 'title') {
+    drawHud(ctx, world);
+    // Modal panels dim the whole screen: hide the log behind them (the
+    // encounter already did this) so its text cannot bleed through.
+    const modalOpen = world.encounter !== null || world.event !== null || world.draft !== null
+      || world.anomaly !== null || world.marketOpen || world.techOpen || world.logbookOpen || world.cardsOpen;
+    if (!modalOpen) drawLog(ctx, world); // the encounter panel is opaque;
+    drawPortrait(ctx, world); // hiding the log behind it avoids the v4 bleed
+    drawHints(ctx, world);
+    // One choice panel at a time, top priority first: anomaly over draft
+    // over event — the panel underneath waits and appears when the top one
+    // is answered, matching the key routing in main.js.
+    if (world.anomaly !== null) drawAnomalyPanel(ctx, world);
+    else if (world.draft !== null) drawDraft(ctx, world);
+    else if (world.event !== null) drawEvent(ctx, world);
+    drawMarket(ctx, world);
+    drawTechPanel(ctx, world);
+    drawLogbookPanel(ctx, world);
+    drawEncounter(ctx, world);
+    drawCardsView(ctx, world);
+    drawHand(ctx, world);
+    drawFx(ctx, world, camX, camY, zoom);
+  }
 
   if (world.phase === 'title') {
-    const bestLine = world.bestRun
-      ? `Best run: score ${world.bestRun.score} · ${world.bestRun.worlds}/20 worlds · ${world.bestRun.echoes}/9 Echoes · deck ${world.bestRun.deckSize} cards`
-      : 'No run yet — your first flight writes the record';
-    const unlockLine = world.bestRun
-      ? `Unlocked starters: ${(world.cards.deck.length > 10 ? 'LANTERN BEE / ECHO EAR / VOID LANCE (as earned)' : 'none yet — survey 10 worlds, recover 5 Echoes, or score 8000 to unlock')}`
-      : 'Unlocks: survey 10 worlds · recover 5 Echoes · score 8000';
-    overlay(ctx, 'LUMEN DRIFT', [
-      'THE FIRST CHART — a roguelike card game in space: recover the 9 Echoes',
-      'of the First Crew, survey all 20 worlds, and bring their voices home',
-      'by Sol 48. Forty years ago they charted this system and never came',
-      'back. Their logs are still out there.',
-      'Your deck is your ship: 10 starter cards, draft new ones after surveys',
-      'and victories, trim and upgrade them at the station card smith. Pirates,',
-      'storms and the Void Marauder are fought card by card — 3 energy a turn.',
-      bestLine,
-      unlockLine,
-      '',
-      'WASD / arrows — thrust & steer      SPACE — brake      F — pulse (once)',
-      'E — scan a world up close      Click — mark a target      T — market & rooms',
-      'G — plant Chart Relay (surveyed world)      J — drop a named beacon      Y — route power',
-      '1-5 — play a card      C — card collection      X — end turn in combat',
-      'B — remove a card (station)      N — upgrade a card (station)      U — mute',
-      'M — system map      P — pause      R — restart',
-      '',
-      'Press ENTER or click to launch',
-    ], '#f0d47a');
+    // Title screen: a logo scene with the hero ship and a giant planet.
+    // The tutorial lives on its own screen (H / HOW TO PLAY) and never
+    // covers the title again.
+    if (world.helpOpen) drawHelpScreen(ctx, world);
+    else drawTitleScreen(ctx, world);
   } else if (world.phase === 'paused') {
     overlay(ctx, 'PAUSED', ['Press P to resume', 'Press R to restart the run'], '#c8d4ff');
   }

@@ -10,7 +10,7 @@ import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode } from './world.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -102,9 +102,32 @@ function frame(now) {
     lastEncounter = null;
     setMusicTrack('title');
   }
-  if (pressed.launch && world.phase === 'title') {
-    launchWorld(world);
-    setMusicTrack('flight');
+  // Title screen: H (or the HOW TO PLAY button) opens the tutorial on its
+  // own screen; any key or click while it is open closes it again. The
+  // title screen itself is never covered by the tutorial.
+  if (world.phase === 'title' && input.clickX !== null && input.clickY !== null) {
+    if (!world.helpOpen && input.clickX >= 440 && input.clickX <= 840 && input.clickY >= 640 && input.clickY <= 690) {
+      toggleHelp(world);
+      playClick();
+      pressed.launch = false; // the click opened help — it must not also launch
+    } else if (world.helpOpen) {
+      toggleHelp(world);
+      pressed.launch = false; // the click closed help — it must not launch either
+    }
+    input.clickX = null;
+    input.clickY = null;
+  }
+  if (world.helpOpen) {
+    if (pressed.launch || pressed.help) toggleHelp(world);
+  } else {
+    if (pressed.help && world.phase === 'title') {
+      toggleHelp(world);
+      playClick();
+    }
+    if (pressed.launch && world.phase === 'title') {
+      launchWorld(world);
+      setMusicTrack('flight');
+    }
   }
   if (pressed.volume) {
     const v = cycleVolume();
@@ -135,6 +158,23 @@ function frame(now) {
   if (pressed.route && world.phase === 'playing') {
     if (cyclePowerRoute(world)) playClick();
   }
+  // v6 breadth keys: I tech tree, L logbook, O drone formation, Q refinery,
+  // Z salvage. (H is the title-screen help key, handled above.)
+  if (pressed.tech && world.phase === 'playing') {
+    if (toggleTech(world)) playClick();
+  }
+  if (pressed.logbook && world.phase === 'playing') {
+    if (toggleLogbook(world)) playClick();
+  }
+  if (pressed.formation && world.phase === 'playing') {
+    if (cycleFormation(world)) playClick();
+  }
+  if (pressed.refinery && world.phase === 'playing') {
+    if (refine(world)) playDiscovery();
+  }
+  if (pressed.salvage && world.phase === 'playing') {
+    if (salvage(world)) playDiscovery();
+  }
   // Encounter controls first (they own keys 1-5, X and 0 while open).
   if (world.encounter !== null) {
     if (pressed.choice !== null && pressed.choice < 5) {
@@ -146,6 +186,9 @@ function frame(now) {
       fleeEncounter(world);
       playHit();
     }
+  } else if (pressed.choice !== null && world.anomaly !== null) {
+    // Anomaly cards answer first, then the draft or event under them.
+    if (chooseAnomaly(world, pressed.choice)) playDiscovery();
   } else if (pressed.choice !== null && world.draft !== null) {
     if (chooseDraft(world, pressed.choice)) playDraft();
   } else if (pressed.choice !== null && world.event !== null) {
@@ -155,6 +198,8 @@ function frame(now) {
     if (playCard(world, pressed.choice)) playCardSound();
   } else if (pressed.upgrade !== null && world.marketOpen && world.phase === 'playing') {
     if (sellResource(world, pressed.upgrade)) playDiscovery();
+  } else if (pressed.upgrade !== null && world.techOpen && world.phase === 'playing') {
+    if (buyTechNode(world, pressed.upgrade)) playDiscovery();
   } else if (pressed.upgrade !== null && world.phase === 'playing') {
     if (buyUpgrade(world, pressed.upgrade)) playDiscovery();
   }
@@ -257,7 +302,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-5.0.0',
+  version: 'lumen-drift-6.0.0',
 };
 
 requestAnimationFrame(frame);

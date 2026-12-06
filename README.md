@@ -5,10 +5,11 @@
 [![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/pengpeng-lumen/lumen-drift/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 
 A complete, original space exploration game that plays offline in a desktop
-browser from its own files, drawn entirely in code in a Japanese manga /
-anime cel-shaded style: thick ink outlines, flat vivid colours, hard 2-3
-tone cel shadows, halftone dots, starbursts, speed lines and big-eyed manga
-crew faces. Pilot the survey ship **SS Lumen** across one busy star system,
+browser from its own files, drawn entirely in code in a **realistic** style:
+radial-lit planets with terminators and cloud wisps, a detailed survey ship
+(panel seams, glass canopy, sensor dishes, radiators, engine nozzles),
+realistic crew portraits, soft layered nebulae, and dark glass/metal UI.
+Pilot the survey ship **SS Lumen** across one busy star system,
 recover the nine **Echoes** of the First Crew, survey twenty worlds,
 and bring the First Chart home before Sol 48 runs out.
 
@@ -32,21 +33,29 @@ No build step, no network: everything the game loads is a file under `game/`.
 | E | Scan a world up close (hold position while it runs) |
 | Click | Mark a target — the ship steers itself there |
 | F | Fire the pulse (once per run — clears nearby hazards) |
-| G | Plant the Chart Relay on a fully surveyed world (50 credits) |
+| G | Plant the Chart Relay on a fully surveyed world (50 credits) — it grows into a colony |
 | J | Drop a named beacon at the ship (up to 3: WAYPOINT / ECHO MARK / SAFE HARBOUR) |
 | Y | Route power: ENGINE (+12% thrust) / SHIELD (damage halved) / SCANNER (15% faster scans) |
+| O | Cycle drone formation: WEDGE / RING / LINE |
+| Q | Refine at the station (raw resources into better ones) |
+| Z | Salvage a wreck for a blueprint module |
+| I | Tech tree (6 researchable nodes) |
+| L | Captain's logbook: priced log entries and 8 medals |
+| H | How to Play (from the title screen; any key or click closes it) |
 | T | Station market & rooms while docked |
 | 1-7 | Sell a resource in the market, or buy a station upgrade |
 | 1-3 | Choose in an event, or pick a card in a draft |
+| 1-2 | Choose in an anomaly card |
+| 1-6 | Research a tech node (when the tech tree is open) |
 | 1-5 | Play a card from your hand (in flight or in a card encounter) |
 | X | End your turn in a card encounter |
-| 0 | Flee a card encounter (-6 hull, -10 fuel) |
+| 0 | Flee a card encounter (-6 hull, -10 fuel, Guild standing -3) |
 | C | Card collection view (all 30 cards, owned / not yet found) |
 | B | Remove a card at the station card smith (30 credits) |
 | N | Upgrade a card at the station card smith (40 credits) |
 | U | Mute / unmute music and sound |
 | V | Cycle volume (30% / 60% / 100%) |
-| M | System map (with return circle, Echoes, comet, mines, prices) |
+| M | System map (with return circle, Echoes, comet, mines, wrecks, prices) |
 | P | Pause |
 | R | Restart |
 
@@ -94,18 +103,53 @@ No build step, no network: everything the game loads is a file under `game/`.
 - **Level-up drafts:** every 2 surveys, pick 1 of 3 cards from the 30-card
   pool — Twin Surveyor, Lantern Bees (escort drones), Shield Coil, Lucky
   Scoop and twenty-six more.
-- **Job board:** three jobs with rewards — ferry the chart-scribe to
+- **Job board:** five jobs with rewards — ferry the chart-scribe to
   Halcyon-12, salvage 40 metal, chart the outer ring (Brine-16, Fable-17,
-  Hush-21).
+  Hush-21), and two timed passenger ferries: the ore inspector to Keth-2
+  by Sol 25 and the seed keeper to Mire-11 by Sol 35.
 - **Events:** at 3, 6, 9, 12 and 15 surveys — the Silent Choir, a stowaway
   with a hand-drawn chart, a ghost signal in your own call-sign, Comet Moth
   and a warm seed vault — each offers two choices (keys 1 / 2).
-- **Chart Relay:** plant one lit relay (G, 50 credits) on any fully
-  surveyed world. It pays +15 credits every Sol, lights up on the map and
-  in flight, and is worth 200 score.
+- **Anomalies:** six worlds hide a strange signal (Vela-3, Nym-5, Sable-9,
+  Onyx-14, Lumen-15, Ember-20). Surveying one opens a 2-choice anomaly
+  card — study it for +2 discoveries, or bypass it safely for +1.
+- **Chart Relay colony:** plant one lit relay (G, 50 credits) on any fully
+  surveyed world. It grows into a colony — one level every 2 sols, up to
+  Lv 3 — and pays +15 credits per level every Sol, with lit domes on the
+  planet's rim, a map marker and 200 score.
 - **Scan fragments:** every survey banks a chart fragment; three fragments
   fit together and open a free card draft — even if an event or draft panel
   was in the way, the draft waits and opens when the panel closes.
+  The SALVAGE RIG blueprint banks one extra fragment per survey.
+- **Tech tree:** six researchable nodes at the station (I, keys 1-6) —
+  Deep Scanner (scans 15% faster), Ion Drive (+12% thrust), Shield Mesh
+  (hull damage -25%), Cargo Racks (sell prices +15%), Echo Array (+1
+  discovery per survey) and Field Medbay (crew +1 XP per survey). Each
+  costs credits plus one resource.
+- **Refinery:** three 2-step recipes at the station (Q) — metal into
+  alloy, crystal into data, bio into fuel — cycling in turn.
+- **The Charters' Guild:** one neutral guild, one standing number. Jobs,
+  ferries and sales raise it; fleeing a fight lowers it. Higher standing
+  pays better sell prices (up to +20%).
+- **Wreck salvage:** three dead ships adrift (Kestrel, Meridian, Halcyon
+  Dawn), each holding one blueprint module — fly close and press Z. The
+  modules are real passives: +1 fragment per survey, hull max +20, scan
+  range +15%.
+- **Named discoveries and per-world prices:** the first survey of a world
+  names it ("Keth-2 'Ember Dunes'") and its best resource becomes the
+  best price in the system, paying ×1.8.
+- **Drone formations:** the Lantern Bee escort drones fly in formation —
+  WEDGE, RING or LINE (O) — and still clear asteroids that come too close.
+- **Crew needs:** Rest and Rations drain 2 per Sol; a need under 30 halves
+  that crew member's bonus. Docking at the station restores them.
+- **Captain's logbook and medals:** L opens the logbook — every log entry
+  with its price, plus 8 medals to earn (First Light, Cartographer, Echo
+  Hunter, Comet Chaser, Card Shark, Bounty Hunter, Colonist, Master
+  Surveyor).
+- **Title screen:** a real logo scene — a giant ringed planet, the detailed
+  ship crossing it, a gold LUMEN DRIFT title treatment, and two buttons.
+  The tutorial lives on its own screen (H / HOW TO PLAY) and never covers
+  the title again.
 - **Named beacons:** drop up to three named beacons (J) at the ship's
   position — WAYPOINT, ECHO MARK, SAFE HARBOUR — marked on the system map
   and in flight so you can find your way back to a good spot.
@@ -121,22 +165,23 @@ No build step, no network: everything the game loads is a file under `game/`.
   as a big gold banner with a live countdown.
 - **CHART CLOCK:** the Sol 48 deadline is a big gold clock across the top
   of the screen, not small print. Every discovery in the log leads with its
-  credit price, and Ilya — the navigator — has a large manga portrait panel
-  in the flight view.
+  credit price, and Ilya — the navigator — has a large realistic portrait
+  panel in the flight view: shaded face, uniform, rank stripe, mood and
+  her Rest need.
 - **Comet Moth:** a fast comet on a wide orbit, surveyable once for ice and
   data. Drift mines and two asteroid belts guard the lanes, and solar
   flares burn on a ~55 s cycle — shelter within 300 of the sun.
 - **A living system:** the sky is busy — civilian liners, freighters,
   warships and patrol craft cross on their own routes, meteors streak past,
-  and the map is full of labelled bodies: SOL with its rays and flares, the
-  binary companion TWIN SUN, the gas giant Ossa-7 with its amber bands and
-  Great Spot, ringed worlds, a moon (TIDE), a dwarf planet (PEBBLE-1) and a
-  derelict hulk (THE LONG NIGHT) — the last three are bonus surveys, not
+  and the map is full of labelled bodies: SOL with its halo and granulation,
+  the binary companion TWIN SUN, the gas giant Ossa-7 with its amber bands
+  and Great Spot, ringed worlds, a moon (TIDE), a dwarf planet (PEBBLE-1) and
+  a derelict hulk (THE LONG NIGHT) — the last three are bonus surveys, not
   part of the 20-world Chart. Two hazards wait out there: the black hole
   VOID MAW, whose pull drags the ship and whose edge burns the hull, and the
   pulsar LANTERN STAR, whose sweeping beams burn anything standing in the
-  light. Traffic is scenery only and never collides; your ship is the big
-  ink-outlined one with the gold YOU ring.
+  light. Traffic is scenery only and never collides; your ship is the
+  detailed survey vessel with the gold YOU ring.
 
 ## Files
 
@@ -144,7 +189,10 @@ No build step, no network: everything the game loads is a file under `game/`.
   `config.js` (tuning + system layout), `random.js` (seeded RNG),
   `world.js` (state + rules, no DOM), `render.js` (all Canvas drawing),
   `input.js` (keyboard + mouse), `audio.js` (synthesised WebAudio beeps),
-  `shots.js` (staged scenes for screenshots), `main.js` (boot + loop).
+  `shots.js` (staged scenes for screenshots), `main.js` (boot + loop),
+  and the v6 system modules: `colony.js` (relay colony), `refinery.js`,
+  `tech.js` (tech tree), `guild.js` (Guild standing), `salvage.js`
+  (wreck blueprints), `logbook.js` (medals).
 - `main.ts` — the hand-in program: copies `game/` and `screenshots/` to
   `/output` and writes `dossier.json` with `vendor/makefun-game.ts`.
 - `screenshots/` — four real renders of the game's own code (`?shot=…`).
