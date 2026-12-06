@@ -1,6 +1,7 @@
 // Lumen Drift v2 — keyboard and mouse. Held keys steer the ship; single presses
 // (E scan, M map, P pause, R restart, Enter launch, 1/2 event choices, 1-4
 // station upgrades) arrive as one-frame flags the main loop consumes.
+import { VIEW_H, VIEW_W } from './config.js';
 
 export function createInput(canvas) {
   const input = {
@@ -28,6 +29,7 @@ export function createInput(canvas) {
     formationPressed: false, // O cycles drone formations
     refineryPressed: false, // Q refines at the station
     salvagePressed: false, // Z salvages the nearest wreck
+    liveryPressed: false, // K repaints the ship (v7 liveries)
     mouseX: 0, mouseY: 0, clickX: null, clickY: null,
   };
   const held = new Set();
@@ -69,6 +71,7 @@ export function createInput(canvas) {
     if (event.code === 'KeyO') input.formationPressed = true;
     if (event.code === 'KeyQ') input.refineryPressed = true;
     if (event.code === 'KeyZ') input.salvagePressed = true;
+    if (event.code === 'KeyK') input.liveryPressed = true;
     if (event.code === 'Digit0') input.fleePressed = true;
     if (event.code === 'Digit1') { input.choicePressed = 0; input.upgradePressed = 0; }
     if (event.code === 'Digit2') { input.choicePressed = 1; input.upgradePressed = 1; }
@@ -90,13 +93,15 @@ export function createInput(canvas) {
 
   canvas.addEventListener('mousemove', (event) => {
     const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.mouseY = ((event.clientY - rect.top) / rect.height) * canvas.height;
+    // v7: the canvas backing store is 2x (2560x1440) for sharper rendering,
+    // but all game logic lives in 1280x720 space — scale clicks to VIEW.
+    input.mouseX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
+    input.mouseY = ((event.clientY - rect.top) / rect.height) * VIEW_H;
   });
   canvas.addEventListener('click', (event) => {
     const rect = canvas.getBoundingClientRect();
-    input.clickX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.clickY = ((event.clientY - rect.top) / rect.height) * canvas.height;
+    input.clickX = ((event.clientX - rect.left) / rect.width) * VIEW_W;
+    input.clickY = ((event.clientY - rect.top) / rect.height) * VIEW_H;
     // NOTE (v6.0.1 title-flow fix): a mouse/touch click NEVER sets
     // launchPressed by itself. Clicks are decided by explicit button rects
     // in main.js (START / HOW TO PLAY / BACK). The old behaviour — every
@@ -136,6 +141,7 @@ export function consumePresses(input) {
     formation: input.formationPressed,
     refinery: input.refineryPressed,
     salvage: input.salvagePressed,
+    livery: input.liveryPressed,
   };
   input.scanPressed = false;
   input.mapPressed = false;
@@ -163,5 +169,6 @@ export function consumePresses(input) {
   input.formationPressed = false;
   input.refineryPressed = false;
   input.salvagePressed = false;
+  input.liveryPressed = false;
   return pressed;
 }

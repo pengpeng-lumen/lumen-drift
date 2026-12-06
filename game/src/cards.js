@@ -44,6 +44,13 @@ export const CARDS = [
   { id: 'phoenix-weld', name: 'PHOENIX WELD', cost: 3, type: 'repair', rarity: 'rare', icon: '🔥', desc: 'Hull +30 · fuel +10', effect: 'phoenix', power: 30 },
   { id: 'guild-charter', name: 'GUILD CHARTER', cost: 2, type: 'trade', rarity: 'rare', icon: '⚜', desc: '+80 credits', effect: 'trade', power: 80 },
   { id: 'starforge', name: 'STARFORGE', cost: 2, type: 'special', rarity: 'rare', icon: '✦', desc: 'Upgrade a random card in hand', effect: 'forge', power: 1 },
+  // --- v7 (6) — life support, heat, triangulation and the daily run ---
+  { id: 'o2-recycler', name: 'O2 RECYCLER', cost: 1, type: 'repair', rarity: 'common', icon: '◐', desc: 'Oxygen +30 · hull +4', effect: 'oxygen', power: 30 },
+  { id: 'heat-sink', name: 'HEAT SINK', cost: 1, type: 'shield', rarity: 'common', icon: '❄', desc: 'Heat -40 · block +4', effect: 'cool', power: 40 },
+  { id: 'sun-diver', name: 'SUN DIVER', cost: 2, type: 'thrust', rarity: 'uncommon', icon: '☀', desc: 'Thrust +300 · fuel -2', effect: 'thrust', power: 300 },
+  { id: 'triangulator', name: 'TRIANGULATOR', cost: 1, type: 'scan', rarity: 'uncommon', icon: '△', desc: '+2 discoveries · +1 more if triangulated', effect: 'tri', power: 2 },
+  { id: 'daily-double', name: 'DAILY DOUBLE', cost: 2, type: 'trade', rarity: 'rare', icon: '§§', desc: '+50 cr · surveys pay +25%', effect: 'tip', power: 50 },
+  { id: 'first-ink', name: 'FIRST INK', cost: 3, type: 'scan', rarity: 'rare', icon: '✒', desc: 'Scan +100% · +4 discoveries', effect: 'chart', power: 100 },
 ];
 
 export const RARITY_COLOR = { common: '#c8d4ff', uncommon: '#8fe8dd', rare: '#f0d47a' };

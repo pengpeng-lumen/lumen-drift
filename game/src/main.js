@@ -10,7 +10,8 @@ import { VIEW_H, VIEW_W } from './config.js';
 import { consumePresses, createInput } from './input.js';
 import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
-import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode } from './world.js';
+import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery } from './world.js';
+import { setDifficulty } from './difficulty.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -20,8 +21,11 @@ const shotMode = shotName !== null && SHOT_NAMES.includes(shotName);
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-canvas.width = VIEW_W;
-canvas.height = VIEW_H;
+// v7: 2x backing store (2560x1440) for finer, higher-resolution rendering —
+// all game logic still draws in 1280x720 coordinates (render.js scales the
+// context 2x), and screenshots stay 1280x720, just sharper.
+canvas.width = VIEW_W * 2;
+canvas.height = VIEW_H * 2;
 
 const BEST_KEY = 'lumen-drift-best-run';
 function loadBest() {
@@ -41,7 +45,7 @@ function saveBest(summary) {
   }
 }
 
-let world = createWorld(seed, loadBest());
+let world = createWorld(seed, loadBest(), new Date().toISOString().slice(0, 10)); // today's daily contract
 const input = createInput(canvas);
 
 if (shotMode) {
@@ -93,7 +97,7 @@ function frame(now) {
 
   // Edge actions.
   if (pressed.restart) {
-    world = createWorld(seed, loadBest());
+    world = createWorld(seed, loadBest(), new Date().toISOString().slice(0, 10));
     lastPhase = world.phase;
     lastSurveyed = 0;
     lastHull = 100;
@@ -115,6 +119,13 @@ function frame(now) {
   const HELP_BACK = { x0: 440, y0: 660, x1: 840, y1: 710 };
   const inRect = (x, y, r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
   if (world.phase === 'title') {
+    // v7 difficulty: keys 1/2/3 pick EASY / STANDARD / HARD on the title
+    // screen only — they never launch, and they never fire in flight
+    // (there, 1-5 play cards and 1-7 buy upgrades).
+    if (pressed.choice !== null && !world.helpOpen) {
+      if (setDifficulty(world, pressed.choice)) playClick();
+      pressed.choice = null;
+    }
     if (input.clickX !== null && input.clickY !== null) {
       const cx = input.clickX;
       const cy = input.clickY;
@@ -191,6 +202,10 @@ function frame(now) {
   }
   if (pressed.salvage && world.phase === 'playing') {
     if (salvage(world)) playDiscovery();
+  }
+  // v7 livery: K repaints the ship in flight.
+  if (pressed.livery && world.phase === 'playing') {
+    if (cycleLivery(world)) playClick();
   }
   // Encounter controls first (they own keys 1-5, X and 0 while open).
   if (world.encounter !== null) {
@@ -319,7 +334,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-6.0.0',
+  version: 'lumen-drift-7.0.0',
 };
 
 requestAnimationFrame(frame);

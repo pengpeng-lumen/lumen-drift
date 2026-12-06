@@ -62,6 +62,11 @@ export function stageShot(world, name) {
   world.comet.angle = 2.7;
   world.comet.x = Math.cos(2.7) * 2920;
   world.comet.y = Math.sin(2.7) * 2920;
+  // v7 staging, every shot: gold livery, oxygen and heat mid-flight.
+  world.livery = 'gold';
+  world.oxygen = 96;
+  world.heat = 18;
+  world.maxHeat = 18;
 
   if (name === 'title') {
     // Verification-only shot (not in shots.json): the title screen must
@@ -112,7 +117,14 @@ export function stageShot(world, name) {
     world.beacons = [
       { x: world.ship.x - 130, y: world.ship.y + 100, name: 'WAYPOINT' },
       { x: world.ship.x + 140, y: world.ship.y + 100, name: 'ECHO MARK' },
+      { x: world.ship.x + 40, y: world.ship.y - 140, name: 'SAFE HARBOUR' },
     ];
+    // v7 on the cover: three beacons triangulate the route home, and the
+    // daily contract points at Pyra-8 (not yet surveyed in this shot).
+    world.triangulated = true;
+    world.discoveries += 1;
+    world.daily = { date: '2026-12-06', targetId: 'pyra', targetName: 'Pyra-8', reward: 100, done: false };
+    addLog(world, 'TRIANGULATION COMPLETE — three beacons fix the route home · +1 discovery · +50 cr');
     world.mouseTarget = { x: ossa.x, y: ossa.y };
     world.event = { def: EVENTS[0] };
     world.eventsDone = ['choir'];
@@ -152,6 +164,12 @@ export function stageShot(world, name) {
     world.fragments = 1;
     world.streak = 3;
     world.powerRoute = 'ENGINE';
+    // v7 on the map: the daily contract points at Fable-17 (unsurveyed
+    // here), oxygen 94, heat 22 after a pass by the sun.
+    world.daily = { date: '2026-12-06', targetId: 'fable', targetName: 'Fable-17', reward: 80, done: false };
+    world.oxygen = 94;
+    world.heat = 22;
+    world.maxHeat = 22;
     const fable = findPlanet(world, 'fable');
     placeShipNear(world, fable, -320, 180);
     world.phase = 'map';
@@ -225,6 +243,17 @@ export function stageShot(world, name) {
     world.fragments = 0;
     world.streak = 12;
     world.powerRoute = 'SCANNER';
+    // v7 at the win: the daily contract is done, the route is
+    // triangulated, the crew are veterans, and the ship once flew heat 85
+    // by the sun and lived — 10 of 12 medals.
+    world.daily = { date: '2026-12-06', targetId: 'cinder', targetName: 'Cinder-10', reward: 120, done: true };
+    world.triangulated = true;
+    world.maxHeat = 85;
+    world.heat = 5;
+    world.oxygen = 98;
+    world.crew.ilya.xp = 6;
+    world.crew.bex.xp = 6;
+    world.crew.mara.xp = 6;
     for (const job of world.jobs) job.done = true;
     world.stats.scans = 21;
     world.stats.hits = 1;

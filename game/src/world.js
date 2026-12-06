@@ -22,7 +22,7 @@ import {
   MINE_DAMAGE, MINE_TRIGGER_RANGE, RESOURCES,
   FUEL_BRAKE_DRAIN, FUEL_MAX, FUEL_THRUST_DRAIN,
   ANOMALIES, BLUEPRINTS, DISCOVERY_EPITHETS, DRONE_FORMATIONS, WRECKS,
-  HULL_MAX, MISSION_DEADLINE, PLANETS, REFUEL_RATE, REPAIR_RATE,
+  HULL_MAX, LIVERIES, PLANETS, REFUEL_RATE, REPAIR_RATE,
   SCAN_FUEL_COST, SCAN_RANGE_PAD, SCAN_TIME, SOL_SECONDS,
   SHIP_DRAG, SHIP_MAX_SPEED, SHIP_RADIUS, SHIP_THRUST, SHIP_TURN,
   STATION_DOCK_RANGE, STATION_ORBIT, SUN_RADIUS, UPGRADES, UPGRADE_MAX_LEVEL,
@@ -42,6 +42,8 @@ import {
 import { addGuildRep, guildSellMult } from './guild.js';
 import { salvageWreck as salvageModule } from './salvage.js';
 import { computeMedals, medalCount } from './logbook.js';
+import { diffDamageMult, diffDeadlineSols, diffFuelMult, difficultyDef } from './difficulty.js';
+import { checkDaily, dailyContractFor } from './daily.js';
 
 export const PHASES = ['title', 'playing', 'map', 'paused', 'won', 'lost'];
 
@@ -184,10 +186,12 @@ export function drawCards(world, n) {
 }
 
 // Hull damage goes through block first: shields absorb, then the hull bleeds.
-// Power routed to SHIELD halves damage outside card combat.
+// Power routed to SHIELD halves damage outside card combat. Difficulty
+// scales all hull damage (EASY -25%, HARD +25%).
 export function damageHull(world, amount) {
   if (world.powerRoute === 'SHIELD' && world.encounter === null) amount *= 0.5;
   amount *= techDamageMult(world); // SHIELD MESH tech: hull damage -25%
+  amount *= diffDamageMult(world); // v7 difficulty: EASY 0.75, HARD 1.25
   let left = amount;
   if (world.block > 0) {
     const absorbed = Math.min(world.block, left);
@@ -200,6 +204,32 @@ export function damageHull(world, amount) {
     world.shake = Math.max(world.shake, 0.35);
   }
   return left;
+}
+
+// --- v7 endings: the win screen ranks the run by score, with an
+// epilogue line for the record.
+export function endingRank(world) {
+  const s = scoreOf(world);
+  if (s >= 12000) return { rank: 'LEGEND OF THE FIRST CHART', line: 'The colony will sing your name beside the First Crew.' };
+  if (s >= 9000) return { rank: 'MASTER CARTOGRAPHER', line: 'Every chart after yours is measured against this one.' };
+  if (s >= 6000) return { rank: 'SEASONED SURVEYOR', line: 'A fine chart, flown on thin margins and a steady hand.' };
+  if (s >= 3000) return { rank: 'CHART KEEPER', line: 'The voices are home. The route is open. That is enough.' };
+  return { rank: 'ROOKIE OF THE DRIFT', line: 'You brought the Chart home — the next run will be bolder.' };
+}
+
+// --- v7 liveries: repaint the SS Lumen (K in flight). The stripe,
+// canopy and engine trail all follow the livery.
+export function liveryOf(world) {
+  return LIVERIES.find((l) => l.id === (world?.livery || 'teal')) || LIVERIES[0];
+}
+
+export function cycleLivery(world) {
+  if (!world || world.phase !== 'playing') return false;
+  const i = LIVERIES.findIndex((l) => l.id === (world.livery || 'teal'));
+  world.livery = LIVERIES[(i + 1) % LIVERIES.length].id;
+  addLog(world, `SS Lumen repainted — ${liveryOf(world).name} livery`);
+  showToast(world, `Livery: ${liveryOf(world).name}`, 2.5);
+  return true;
 }
 
 export function runSummary(world) {
@@ -216,9 +246,10 @@ export function runSummary(world) {
   };
 }
 
-export function createWorld(seed = 1, best = null) {
+export function createWorld(seed = 1, best = null, dateStr = null) {
   const rng = mulberry32(seed);
   const stationAngle = 5.6;
+  const daily = dailyContractFor(dateStr ?? '2026-12-04'); // opening day when no date is given: deterministic for tests; the browser passes today
   const world = {
     seed,
     time: 0,
@@ -246,6 +277,8 @@ export function createWorld(seed = 1, best = null) {
     asteroids: [],
     stars: [],
     nebulae: [],
+    dust: [], // v7: drifting dust clouds, soft brown-grey puffs
+    galaxies: [], // v7: distant galaxies beyond the nebulae
     resources: { metal: 0, crystal: 0, bio: 0, gas: 0, alloy: 0, data: 0, ice: 0 },
     credits: 0,
     echoShards: 0,
@@ -293,6 +326,14 @@ export function createWorld(seed = 1, best = null) {
     blueprints: [], // blueprint module ids salvaged from wrecks
     zoomOverride: 1, // staged screenshots frame a huge planet up close
     outpost: null, // legacy alias: kept for the relay (see plantRelay)
+    // v7 systems (all real, all visible in HUD/logbook/map):
+    difficulty: 'standard', // title keys 1/2/3: EASY / STANDARD / HARD
+    livery: 'teal', // K repaints the ship: TEAL / GOLD / CRIMSON
+    oxygen: 100, // life support: drains in flight, refills docked
+    heat: 0, // solar heat: rises near the sun, vents at the station
+    maxHeat: 0, // hottest the ship has flown (SUN DIVER medal)
+    daily, // { date, targetId, targetName, reward, done } — one per day
+    triangulated: false, // three beacons placed: the route is triangulated
     bestRun: best,
     // Roguelike deck: 10 starter cards (+ unlocks from the best run so far),
     // shuffled by a seeded rng so a run is reproducible from its seed.
@@ -368,6 +409,27 @@ export function createWorld(seed = 1, best = null) {
       y: range(rng, -3000, 3000),
       r: range(rng, 380, 720),
       color: nebulaColors[i % nebulaColors.length],
+    });
+  }
+  // v7 dust clouds: soft brown-grey puffs drifting between the nebulae.
+  const dustColors = ['#4d3a28', '#3a3444', '#2a3a3a', '#54402a'];
+  for (let i = 0; i < 24; i++) {
+    world.dust.push({
+      x: range(rng, -3400, 3400),
+      y: range(rng, -3400, 3400),
+      r: range(rng, 120, 320),
+      color: dustColors[i % dustColors.length],
+      alpha: range(rng, 0.08, 0.18),
+    });
+  }
+  // v7 distant galaxies: five more far spirals, tilted, beyond the nebulae.
+  for (let i = 0; i < 5; i++) {
+    world.galaxies.push({
+      x: range(rng, -3200, 3200),
+      y: range(rng, -3200, 3200),
+      r: range(rng, 60, 130),
+      tilt: range(rng, -0.6, 0.6),
+      hue: ['#ffe9c4', '#c4d8ff', '#ffc4d8', '#c4ffe9', '#e8c4ff'][i],
     });
   }
   // Asteroid belts: rocks on near-circular drift, two belts now.
@@ -543,6 +605,14 @@ export function chooseEvent(world, choiceIndex) {
   if (eff === 'mail') { world.discoveries += 4; world.credits += 10; }
   if (eff === 'plant') { world.resources.bio += 20; world.discoveries += 2; }
   if (eff === 'sell') { world.credits += 80; world.ship.hull = Math.max(1, world.ship.hull - 4); }
+  // v7 events: ride the solar wind, crack or tow the cargo pod, answer
+  // the lighthouse that waited forty years.
+  if (eff === 'ride') { world.credits += 40; world.ship.fuel = Math.min(fuelMax(world), world.ship.fuel + 15); }
+  if (eff === 'shield') { world.discoveries += 2; }
+  if (eff === 'crack') { world.resources.alloy += 10; world.ship.hull = Math.max(1, world.ship.hull - 4); }
+  if (eff === 'tow') { world.credits += 70; world.ship.fuel = Math.max(0, world.ship.fuel - 5); }
+  if (eff === 'answer-beam') { world.discoveries += 4; world.credits += 50; }
+  if (eff === 'lamp') { world.credits += 60; world.resources.data += 2; }
   world.stats.events += 1;
   spawnRing(world, world.ship.x, world.ship.y, '#f0d47a', 130);
   spawnFloatText(world, world.ship.x, world.ship.y - 40, choice.label, '#f0d47a');
@@ -704,6 +774,7 @@ function finishScan(world) {
     burst(world, planet.x, planet.y, planet.accent, 30);
     spawnRing(world, planet.x, planet.y, planet.accent, 160);
     spawnFloatText(world, planet.x, planet.y - planet.size - 30, gains, '#8fe8dd');
+    checkJobs(world); // bonus bodies can complete the v7 BONUS BODIES job
     return;
   }
   // Discovery naming (No Man's Sky-style): the first survey of a world
@@ -750,6 +821,14 @@ function finishScan(world) {
   if (world.surveyedCount >= world.planets.length) {
     addLog(world, 'All twenty worlds surveyed — bring the Chart home');
   }
+  // v7 daily contract: surveying the contract world pays the reward and
+  // the Guild notices; the DAILY HERO medal follows.
+  if (isWorld && checkDaily(world, planet)) {
+    addGuildRep(world, 2);
+    addLog(world, `DAILY CONTRACT DONE — ${planet.name} surveyed · +${world.daily.reward} cr`);
+    showToast(world, `DAILY CONTRACT DONE — +${world.daily.reward} cr`, 4);
+    burst(world, world.ship.x, world.ship.y, '#f0d47a', 30);
+  }
   checkJobs(world);
   // A survey recharges the deck: energy back to full, one fresh card.
   world.cards.energy = world.cards.energyMax;
@@ -788,6 +867,12 @@ export function checkJobs(world) {
       done = world.resources.metal >= 40;
     } else if (job.id === 'outer') {
       done = ['brine', 'fable', 'hush'].every((id) => world.planets.find((p) => p.id === id)?.surveyed);
+    } else if (job.id === 'echoes') {
+      // v7: five Echoes recovered before Sol 35 runs out.
+      done = world.echoShards >= 5 && solOf(world) <= 35;
+    } else if (job.id === 'bonus') {
+      // v7: all three bonus bodies surveyed before Sol 40.
+      done = (world.scannables || []).every((b) => b.surveyed) && solOf(world) <= 40;
     }
     if (done) {
       job.done = true;
@@ -887,6 +972,16 @@ export function dropBeacon(world) {
   spawnRing(world, world.ship.x, world.ship.y, '#f0d47a', 120);
   addLog(world, `Beacon dropped: ${name} — marked on the map`);
   showToast(world, `Beacon ${name} dropped — find it on the map (M)`, 3);
+  // v7 signal triangulation: three beacons fix the route home — one
+  // discovery, +50 cr, and the TRIANGULATOR medal, once per run.
+  if (world.beacons.length >= BEACON_MAX && !world.triangulated) {
+    world.triangulated = true;
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + 1);
+    world.credits += 50;
+    addLog(world, 'TRIANGULATION COMPLETE — three beacons fix the route home · +1 discovery · +50 cr');
+    showToast(world, 'TRIANGULATION COMPLETE — +50 cr · +1 discovery', 4);
+    burst(world, world.ship.x, world.ship.y, '#8fe8dd', 30);
+  }
   return true;
 }
 
@@ -1001,6 +1096,20 @@ export function playCard(world, handIndex) {
     }
   } else if (eff === 'shield') {
     world.block += power;
+  } else if (eff === 'oxygen') {
+    // v7: O2 RECYCLER — refill the life support and patch the hull.
+    world.oxygen = Math.min(100, (world.oxygen ?? 100) + power);
+    world.ship.hull = Math.min(hullMax(world), world.ship.hull + 4);
+  } else if (eff === 'cool') {
+    // v7: HEAT SINK — vent solar heat and raise a small block.
+    world.heat = Math.max(0, (world.heat ?? 0) - power);
+    world.block += 4;
+  } else if (eff === 'tri') {
+    // v7: TRIANGULATOR — chart two discoveries, three if the beacons
+    // already triangulated the route home.
+    world.discoveries = Math.min(DISCOVERIES_MAX, world.discoveries + power + (world.triangulated ? 1 : 0));
+    if (world.triangulated) world.credits += 10;
+    if (world.scan) world.scan.progress = Math.min(1, world.scan.progress + 0.25);
   } else if (eff === 'repair' || eff === 'phoenix' || eff === 'medic') {
     const heal = power + bonus;
     world.ship.hull = Math.min(hullMax(world), world.ship.hull + heal);
@@ -1467,7 +1576,7 @@ function stepShip(world, input, dt) {
   if (input.thrust && ship.fuel > 0) {
     ship.vx += Math.cos(ship.angle) * thrust * dt;
     ship.vy += Math.sin(ship.angle) * thrust * dt;
-    ship.fuel = Math.max(0, ship.fuel - FUEL_THRUST_DRAIN * dt);
+    ship.fuel = Math.max(0, ship.fuel - FUEL_THRUST_DRAIN * diffFuelMult(world) * dt);
     const bx = ship.x - Math.cos(ship.angle) * 16;
     const by = ship.y - Math.sin(ship.angle) * 16;
     world.fx.push({
@@ -1507,6 +1616,31 @@ export function stepWorld(world, input, dt) {
   if (world.techOpen || world.logbookOpen || world.helpOpen) return; // panels pause the world
   dt = Math.min(dt, 0.05);
   world.time += dt;
+  // v7 life support + solar heat. Oxygen drains slowly in flight (0.05/s,
+  // a full tank lasts the mission) and refills fast docked; at 0 the hull
+  // bleeds 1/s. Heat rises only close to the sun (inside 600px, faster the
+  // closer you fly) and vents at the station; past 92 the hull cooks 2/s.
+  // Both are slow enough that no existing timed test or play-test step
+  // can reach a penalty by accident.
+  const sunD = Math.hypot(world.ship.x, world.ship.y);
+  if (nearStation(world)) {
+    world.oxygen = Math.min(100, world.oxygen + 12 * dt);
+    world.heat = Math.max(0, world.heat - 15 * dt);
+  } else {
+    world.oxygen = Math.max(0, world.oxygen - 0.05 * dt);
+    if (sunD < 600) world.heat = Math.min(100, world.heat + 5 * (1 - sunD / 600) * dt);
+    else world.heat = Math.max(0, world.heat - 5 * dt);
+  }
+  world.maxHeat = Math.max(world.maxHeat || 0, world.heat);
+  if (world.oxygen <= 0 && world.ship.hull > 0) {
+    world.ship.hull = Math.max(0, world.ship.hull - 1 * dt);
+    if (Math.floor(world.time * 2) !== Math.floor((world.time - dt) * 2)) {
+      showToast(world, '⚠ OXYGEN EMPTY — hull bleeding, dock to refill', 1);
+    }
+  }
+  if (world.heat > 92 && world.ship.hull > 0) {
+    world.ship.hull = Math.max(0, world.ship.hull - 2 * dt);
+  }
   // Sol change: crew needs drain 2 per Sol (docking restores them below).
   const solNow = solOf(world);
   if (solNow !== world.lastSol) {
@@ -1613,10 +1747,10 @@ export function stepWorld(world, input, dt) {
   stepFx(world, dt);
   if (world.shake > 0) world.shake = Math.max(0, world.shake - dt);
 
-  if (world.time >= MISSION_DEADLINE) {
+  if (world.time >= diffDeadlineSols(world) * SOL_SECONDS) {
     world.phase = 'lost';
     spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);
-    world.loseReason = 'Sol 48 came and went — the Chart went dark.';
+    world.loseReason = `Sol ${diffDeadlineSols(world)} came and went — the Chart went dark.`;
     world.runSummary = runSummary(world);
     addLog(world, 'Deadline passed — mission lost');
     return;
@@ -1645,10 +1779,11 @@ export function launchWorld(world) {
   world.phase = 'playing';
   drawCards(world, ENCOUNTER_HAND_SIZE);
   world.cards.energy = world.cards.energyMax;
-  addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
+  addLog(world, `SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol ${diffDeadlineSols(world)}`);
   addLog(world, 'First stop: Keth-2, the rust dunes · Echo worlds: Vela-3, Iro-4, Tal-6, Ossa-7, Pyra-8, Halcyon-12, Fable-17, Kite-19, Hush-21');
   addLog(world, 'Jobs on the board: ferry the chart-scribe · salvage 40 metal · chart the outer ring');
   addLog(world, `Deck: ${world.cards.deck.length + world.cards.hand.length} cards — Ilya, Bex and Mara each dealt a signature card`);
+  addLog(world, `Daily contract: survey ${world.daily.targetName} · +${world.daily.reward} cr · ${difficultyDef(world).name} · ${diffDeadlineSols(world)} sols`);
   if (world.bestRun) {
     addLog(world, `Best run so far: score ${world.bestRun.score} · ${world.bestRun.worlds}/20 worlds · ${world.bestRun.echoes}/9 Echoes`);
   }

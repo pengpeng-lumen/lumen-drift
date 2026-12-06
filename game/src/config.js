@@ -69,6 +69,15 @@ export const CREW = [
 export const CREW_XP_PER_LEVEL = 3;
 export const CREW_MAX_LEVEL = 3;
 
+// --- v7 ship liveries: repaint the SS Lumen (K in flight). The stripe,
+// canopy tint and engine trail all follow the livery, so a repaint is
+// visible in every screenshot, not just a menu line.
+export const LIVERIES = [
+  { id: 'teal', name: 'TEAL SURVEY', stripe: '#2f8f86', canopy: '#1a2a44', trail: '#ffb347' },
+  { id: 'gold', name: 'GOLD CHARTER', stripe: '#c89a2a', canopy: '#2a2410', trail: '#ffd94d' },
+  { id: 'crimson', name: 'CRIMSON RELAY', stripe: '#a83a3a', canopy: '#2a1018', trail: '#ff6b5e' },
+];
+
 // --- station upgrades (bought with credits while docked, keys 1-6) ---
 export const UPGRADES = [
   { key: 'tank', label: 'TANK', desc: 'Fuel +25', costs: [40, 80, 120] },
@@ -103,6 +112,10 @@ export const JOBS = [
   // before the deadline. dest/deadline are checked by checkJobs.
   { id: 'ferry-ore', title: 'FERRY THE ORE INSPECTOR', desc: 'Carry the inspector to Keth-2 · by Sol 25', reward: 70, dest: 'keth', deadline: 25 },
   { id: 'ferry-seed', title: 'FERRY THE SEED KEEPER', desc: 'Carry the keeper to Mire-11 · by Sol 35', reward: 90, dest: 'mire', deadline: 35 },
+  // v7 jobs: hunt the Echoes on a deadline, and chart the three bonus
+  // bodies the Chart does not require. Both are checked by checkJobs.
+  { id: 'echoes', title: 'ECHO HUNTER', desc: 'Recover 5 Echoes · by Sol 35', reward: 120 },
+  { id: 'bonus', title: 'CHART THE BONUS BODIES', desc: 'Survey Tide, Pebble-1, the Long Night · by Sol 40', reward: 90 },
 ];
 
 // --- station market: sell resources while docked (T opens the market,
@@ -398,6 +411,39 @@ export const EVENTS = [
       { label: 'Sell the vault', effect: 'sell', desc: '+80 cr · hull -4' },
     ],
   },
+  // v7 events: a solar wind that pays to ride it, a cargo pod adrift with
+  // a choice of what it is worth, and a lighthouse that has been lit for
+  // forty years waiting for someone to answer it.
+  {
+    id: 'solarwind',
+    atSurveys: 8,
+    title: 'SOLAR WIND SURGE',
+    text: 'A surge of solar wind catches the sails of the system — the whole sky is moving, and it is moving your way.',
+    choices: [
+      { label: 'Ride the surge', effect: 'ride', desc: '+40 cr · fuel +15' },
+      { label: 'Shield the sails', effect: 'shield', desc: '+2 discoveries · hull safe' },
+    ],
+  },
+  {
+    id: 'cargopod',
+    atSurveys: 18,
+    title: 'DRIFTING CARGO POD',
+    text: 'A cargo pod, First Crew markings, tumbling slowly. Its manifest says alloy — its lock says otherwise.',
+    choices: [
+      { label: 'Crack it open', effect: 'crack', desc: '+10 alloy · hull -4' },
+      { label: 'Tow it home', effect: 'tow', desc: '+70 cr · fuel -5' },
+    ],
+  },
+  {
+    id: 'lighthouse',
+    atSurveys: 20,
+    title: 'THE LAST LIGHTHOUSE',
+    text: 'A lighthouse buoy, lit for forty years, still sweeping its beam across the dark. It was waiting for a ship that knew the way home.',
+    choices: [
+      { label: 'Answer its beam', effect: 'answer-beam', desc: '+4 discoveries · +50 cr' },
+      { label: 'Take its lamp', effect: 'lamp', desc: '+60 cr · +2 data' },
+    ],
+  },
 ];
 
 // --- card encounters (roguelike deckbuilder): turn-based fights that open
@@ -429,6 +475,10 @@ export const ANOMALIES = [
   { id: 'black-spire', planetId: 'onyx', title: 'BLACK SPIRE', text: 'An obsidian spire on Onyx-14 reflects a star that is not in this sky. The reflection moves when you do not.', choices: [{ label: 'Study the reflection', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
   { id: 'golden-current', planetId: 'lumen', title: 'GOLDEN CURRENT', text: 'Lumen-15\'s shallows run gold against the tide — a current of light that points, very deliberately, outward.', choices: [{ label: 'Study the current', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
   { id: 'coal-heart', planetId: 'ember', title: 'COAL HEART', text: 'Deep in Ember-20\'s coal gardens something glows with a slow, patient heartbeat. It has been waiting forty years.', choices: [{ label: 'Study the heartbeat', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  // v7 anomalies: a dead engine that still turns on Tal-6, and a choir of
+  // fire on Pyra-8 that sings in time with the ship's own reactor.
+  { id: 'quiet-engine', planetId: 'tal', title: 'THE QUIET ENGINE', text: 'An engine the size of a town, cold and dark on Tal-6 — except that it turns, once, every time the ship passes.', choices: [{ label: 'Study the engine', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
+  { id: 'fire-choir', planetId: 'pyra', title: 'FIRE CHOIR', text: 'Pyra-8\'s lava flows sing in harmony with the reactor hum — a choir of fire, keeping time with the ship.', choices: [{ label: 'Study the choir', desc: '+2 discoveries', effect: 'study' }, { label: 'Bypass it', desc: '+1 discovery · safe', effect: 'bypass' }] },
 ];
 export const TECH_NODES = [
   { id: 'deep-scan', name: 'DEEP SCANNER', desc: 'Scan 15% faster', cost: { cr: 60, data: 4 } },
