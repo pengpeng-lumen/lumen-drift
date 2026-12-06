@@ -102,29 +102,46 @@ function frame(now) {
     lastEncounter = null;
     setMusicTrack('title');
   }
-  // Title screen: H (or the HOW TO PLAY button) opens the tutorial on its
-  // own screen; any key or click while it is open closes it again. The
-  // title screen itself is never covered by the tutorial.
-  if (world.phase === 'title' && input.clickX !== null && input.clickY !== null) {
-    if (!world.helpOpen && input.clickX >= 440 && input.clickX <= 840 && input.clickY >= 640 && input.clickY <= 690) {
+  // Title screen (v6.0.1 fix): EXPLICIT buttons only, matching the rects
+  // drawn in render.js. START launches on the FIRST click; HOW TO PLAY
+  // opens the tutorial; the tutorial closes only via its BACK button, H,
+  // or Esc. A click anywhere else on the title does nothing, a click on
+  // the open tutorial does nothing (except its BACK button), and Enter /
+  // Space launch only while the tutorial is closed — so no click or key
+  // can ever be consumed by the panel it just opened, and no tap can
+  // toggle title -> help -> title -> game.
+  const TITLE_START = { x0: 120, y0: 530, x1: 640, y1: 606 };
+  const TITLE_HELP = { x0: 120, y0: 626, x1: 640, y1: 686 };
+  const HELP_BACK = { x0: 440, y0: 660, x1: 840, y1: 710 };
+  const inRect = (x, y, r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+  if (world.phase === 'title') {
+    if (input.clickX !== null && input.clickY !== null) {
+      const cx = input.clickX;
+      const cy = input.clickY;
+      input.clickX = null;
+      input.clickY = null;
+      pressed.launch = false; // clicks never launch by themselves; rects decide
+      if (world.helpOpen) {
+        if (inRect(cx, cy, HELP_BACK)) {
+          toggleHelp(world);
+          playClick();
+        }
+      } else if (inRect(cx, cy, TITLE_START)) {
+        launchWorld(world);
+        setMusicTrack('flight');
+        playClick();
+      } else if (inRect(cx, cy, TITLE_HELP)) {
+        toggleHelp(world);
+        playClick();
+      }
+    }
+    if (pressed.help) {
       toggleHelp(world);
       playClick();
-      pressed.launch = false; // the click opened help — it must not also launch
-    } else if (world.helpOpen) {
-      toggleHelp(world);
-      pressed.launch = false; // the click closed help — it must not launch either
-    }
-    input.clickX = null;
-    input.clickY = null;
-  }
-  if (world.helpOpen) {
-    if (pressed.launch || pressed.help) toggleHelp(world);
-  } else {
-    if (pressed.help && world.phase === 'title') {
+    } else if (pressed.escape && world.helpOpen) {
       toggleHelp(world);
       playClick();
-    }
-    if (pressed.launch && world.phase === 'title') {
+    } else if (pressed.launch && !world.helpOpen) {
       launchWorld(world);
       setMusicTrack('flight');
     }

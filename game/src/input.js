@@ -22,6 +22,7 @@ export function createInput(canvas) {
     beaconPressed: false, // J drops a named beacon at the ship
     routePressed: false, // Y cycles power routing ENGINE/SHIELD/SCANNER
     helpPressed: false, // H opens How to Play from the title screen
+    escapePressed: false, // Esc closes the tutorial (title screen only)
     techPressed: false, // I opens the tech tree panel
     logbookPressed: false, // L opens the captain's logbook + medals
     formationPressed: false, // O cycles drone formations
@@ -49,6 +50,8 @@ export function createInput(canvas) {
     if (event.code === 'KeyP') input.pausePressed = true;
     if (event.code === 'KeyR') input.restartPressed = true;
     if (event.code === 'Enter') input.launchPressed = true;
+    if (event.code === 'Space') input.launchPressed = true; // Space also launches from the title (Enter's twin); in play it is just brake, and launch is only consumed on the title
+    if (event.code === 'Escape') input.escapePressed = true;
     if (event.code === 'KeyT') input.marketPressed = true;
     if (event.code === 'KeyF') input.pulsePressed = true;
     if (event.code === 'KeyC') input.cardsPressed = true;
@@ -94,7 +97,12 @@ export function createInput(canvas) {
     const rect = canvas.getBoundingClientRect();
     input.clickX = ((event.clientX - rect.left) / rect.width) * canvas.width;
     input.clickY = ((event.clientY - rect.top) / rect.height) * canvas.height;
-    input.launchPressed = true;
+    // NOTE (v6.0.1 title-flow fix): a mouse/touch click NEVER sets
+    // launchPressed by itself. Clicks are decided by explicit button rects
+    // in main.js (START / HOW TO PLAY / BACK). The old behaviour — every
+    // click launches — let a finger tap that missed START and hit HOW TO
+    // PLAY open the tutorial, and the next tap just closed it, so it took
+    // three taps to start the game.
   });
   return input;
 }
@@ -122,6 +130,7 @@ export function consumePresses(input) {
     beacon: input.beaconPressed,
     route: input.routePressed,
     help: input.helpPressed,
+    escape: input.escapePressed,
     tech: input.techPressed,
     logbook: input.logbookPressed,
     formation: input.formationPressed,
@@ -148,6 +157,7 @@ export function consumePresses(input) {
   input.beaconPressed = false;
   input.routePressed = false;
   input.helpPressed = false;
+  input.escapePressed = false;
   input.techPressed = false;
   input.logbookPressed = false;
   input.formationPressed = false;

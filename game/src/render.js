@@ -2851,23 +2851,27 @@ function drawTitleScreen(ctx, world) {
   ctx.fillStyle = '#f0d47a';
   ctx.font = 'bold 14px monospace';
   ctx.fillText(bestLine, 124, 282);
-  // Buttons: LAUNCH (Enter / click) and HOW TO PLAY (H / click).
+  // Buttons: START MISSION (click the button, or Enter/Space) and
+  // HOW TO PLAY (H / click). Big, separated rects — on a phone the
+  // 1280x720 canvas is tiny, so the buttons must be large and far apart:
+  // the old stacked layout let one finger tap open the tutorial instead
+  // of launching. Rects must match TITLE_START / TITLE_HELP in main.js.
   ctx.fillStyle = 'rgba(240, 212, 122, 0.92)';
-  roundRect(ctx, 120, 560, 420, 56, 10);
+  roundRect(ctx, 120, 530, 520, 76, 10);
   ctx.fill();
   ctx.fillStyle = '#101018';
-  ctx.font = 'bold 20px monospace';
+  ctx.font = 'bold 24px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('▶  PRESS ENTER TO LAUNCH', 330, 589);
+  ctx.fillText('▶  START MISSION', 380, 569);
   ctx.fillStyle = 'rgba(5, 8, 18, 0.75)';
-  roundRect(ctx, 440, 640, 400, 50, 10);
+  roundRect(ctx, 120, 626, 520, 60, 10);
   ctx.fill();
   ctx.strokeStyle = 'rgba(143, 232, 221, 0.7)';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 18px monospace';
-  ctx.fillText('HOW TO PLAY  (H)', 640, 666);
+  ctx.fillText('HOW TO PLAY  (H)', 380, 657);
   ctx.textAlign = 'left';
 }
 
@@ -2912,11 +2916,21 @@ function drawHelpScreen(ctx, world) {
     'refinery, tech tree, blueprints from wrecks, anomalies, colonies,',
     'beacons, the MOTH RUN comet chase, and 8 medals to earn.',
     '',
-    'Press any key or click to return to the title',
+    'Press H / Esc or click BACK below to return to the title',
   ];
   ctx.fillStyle = '#dfe8ff';
   ctx.font = '15px monospace';
   lines.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, py + 78 + i * 24));
+  // BACK button (rect must match HELP_BACK in main.js): the tutorial
+  // closes ONLY via this button, H, or Esc — a stray tap on the tutorial
+  // no longer closes it, and the tap that opened it can never close it.
+  ctx.fillStyle = 'rgba(240, 212, 122, 0.92)';
+  roundRect(ctx, 440, 660, 400, 50, 10);
+  ctx.fill();
+  ctx.fillStyle = '#101018';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('← BACK TO TITLE  (H / Esc)', VIEW_W / 2, 686);
+  ctx.textAlign = 'left';
 }
 
 function drawTechPanel(ctx, world) {
