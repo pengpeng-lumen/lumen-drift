@@ -1,4 +1,4 @@
-# Lumen Drift
+# The Rust Tide
 
 [![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
 [![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/pengpeng-lumen/lumen-drift/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
@@ -9,7 +9,7 @@ browser from its own files, drawn entirely in code in a **realistic** style:
 radial-lit planets with terminators and cloud wisps, a detailed survey ship
 (panel seams, glass canopy, sensor dishes, radiators, engine nozzles),
 realistic crew portraits, soft layered nebulae, and dark glass/metal UI.
-Pilot the survey ship **SS Lumen** across one busy star system,
+Pilot the survey ship **SS Rust Tide** across one busy star system,
 recover the nine **Echoes** of the First Crew, survey twenty worlds,
 and bring the First Chart home before Sol 48 runs out.
 

@@ -1,4 +1,4 @@
-// Lumen Drift v7 — every pixel the game shows, drawn in Canvas 2D code.
+// The Rust Tide v10 — every pixel the game shows, drawn in Canvas 2D code.
 // No images, no fonts from the network: gradients, circles and polygons only.
 // v7 restyle: HIGHER FIDELITY REALISM. The canvas renders at a 2x backing
 // store (2560x1440, scaled into the 1280x720 frame), so every line is finer;
@@ -44,6 +44,7 @@ import { refineryLine } from './refinery.js';
 import { guildLine } from './guild.js';
 import { computeMedals, medalCount } from './logbook.js';
 import { blueprintLine } from './salvage.js';
+import { COCKPIT, drawCockpit, drawViewButton } from './cockpit.js';
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -1282,7 +1283,7 @@ function drawDetailedShip(ctx, x, y, angle, scale, world, thrusting) {
     ctx.font = `bold ${Math.max(6, 4.6 * z)}px monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('SS LUMEN', 12 * z, 5.2 * z);
+    ctx.fillText('SS RUST TIDE', 12 * z, 5.2 * z);
   }
   // v8 decal, painted on the hull: STAR / COMET / CHART EYE.
   const decal = world?.custom?.decal || 'star';
@@ -1476,7 +1477,7 @@ function drawShip(ctx, world, camX, camY, zoom, input) {
     ctx.fill();
     ctx.restore();
   }
-  mangaText(ctx, 'SS LUMEN ★ YOU', sx, sy + 46 * zoom, 12, '#ffe9a8', 'center');
+  mangaText(ctx, 'SS RUST TIDE ★ YOU', sx, sy + 46 * zoom, 12, '#ffe9a8', 'center');
   if (world.mouseTarget) {
     const tx = (world.mouseTarget.x - camX) * zoom + VIEW_W / 2;
     const ty = (world.mouseTarget.y - camY) * zoom + VIEW_H / 2;
@@ -1922,7 +1923,11 @@ function drawHand(ctx, world) {
   const gap = 10;
   const total = hand.length * cw + (hand.length - 1) * gap;
   const x0 = (VIEW_W - total) / 2;
-  const y = VIEW_H - ch - 34;
+  // v10: in the cockpit the dashboard owns the bottom of the screen, so
+  // the hand rides just above it (bottom at DASH_TOP - 8) instead of
+  // covering the dials, the radar and the ATTACK button.
+  const bottom = world.viewMode === 'chase' ? VIEW_H : COCKPIT.DASH_TOP - 8;
+  const y = bottom - ch - 34;
   ctx.fillStyle = 'rgba(5,8,18,0.55)';
   roundRect(ctx, x0 - 12, y - 22, total + 24, ch + 34, 10);
   ctx.fill();
@@ -2504,7 +2509,7 @@ function drawHud(ctx, world) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#8fe8dd';
   ctx.font = 'bold 17px monospace';
-  ctx.fillText('LUMEN DRIFT', 14, 18);
+  ctx.fillText('THE RUST TIDE', 14, 18);
   ctx.fillStyle = '#c8d4ff';
   ctx.font = '12px monospace';
   ctx.fillText(objectiveLine(world), 14, 38);
@@ -2869,10 +2874,10 @@ function drawMap(ctx, world) {
   ctx.fillStyle = '#e8eeff';
   ctx.font = 'bold 20px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('SYSTEM MAP — LUMEN DRIFT', cx, 36);
+  ctx.fillText('HOLO TABLE — THE RUST TIDE', cx, 36);
   ctx.font = '13px monospace';
   ctx.fillStyle = '#c8d4ff';
-  ctx.fillText('Twenty worlds · two asteroid belts · drift mines · one station · ♪ = Echo · ☄ = Comet Moth · ● = black hole · ✦ = pulsar · press M to return', cx, 56);
+  ctx.fillText('Twenty worlds · two asteroid belts · drift mines · one station · ♪ = Echo · ☄ = Comet Moth · ● = black hole · ✦ = pulsar · press M to return to the cockpit', cx, 56);
 
   const [sunX, sunY] = toMap(0, 0);
   const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, 60);
@@ -3124,7 +3129,7 @@ function drawMap(ctx, world) {
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
-  ctx.fillText('YOU — SS LUMEN', shX + 12, shY + 4);
+  ctx.fillText('YOU — SS RUST TIDE', shX + 12, shY + 4);
 
   ctx.textAlign = 'left';
   ctx.font = '12px monospace';
@@ -3345,7 +3350,7 @@ function drawTitleScreen(ctx, world) {
   ctx.shadowBlur = 12;
   ctx.shadowOffsetY = 3;
   ctx.fillStyle = lg;
-  ctx.fillText('LUMEN DRIFT', 120, 130);
+  ctx.fillText('THE RUST TIDE', 120, 130);
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
@@ -3366,7 +3371,7 @@ function drawTitleScreen(ctx, world) {
   // is configured before it starts, and the day's contract is visible.
   ctx.fillStyle = '#ffd94d';
   ctx.font = 'bold 15px monospace';
-  ctx.fillText(`DIFFICULTY: ${difficultyLine(world)}  —  press 1 EASY · 2 STANDARD · 3 HARD`, 124, 314);
+  ctx.fillText(`${difficultyLine(world)}  —  press 1 EASY · 2 STANDARD · 3 HARD`, 124, 314);
   ctx.fillStyle = '#8fe8dd';
   ctx.font = '15px monospace';
   ctx.fillText(`LIVERY: ${liveryOf(world).name} — K repaints the ship in flight`, 124, 340);
@@ -3423,6 +3428,7 @@ function drawHelpScreen(ctx, world) {
     'and dock home before the deadline. Hull 0, fuel 0, oxygen 0, or the deadline ends the run.',
     '',
     'WASD / arrows — thrust & steer      SPACE — brake      Click — mark a target',
+    'VIEW button / tap the radar scope — cockpit view ↔ top-down chase view',
     'E — scan a world up close      M — system map      P — pause      R — restart',
     'T — market & rooms (at station)      F — pulse (once per run)',
     'G — plant Chart Relay on a surveyed world      J — drop a named beacon',
@@ -3435,7 +3441,7 @@ function drawHelpScreen(ctx, world) {
     '1-7 — station upgrades / sell in the market      U — mute      V — volume',
     'S — shipyard at the station (parts & escape pod)',
     '',
-    'EAT TO GROW — ram a smaller ship to absorb it: +credits, +resources, and the SS Lumen grows.',
+    'EAT TO GROW — ram a smaller ship to absorb it: +credits, +resources, and the SS Rust Tide grows.',
     'DART → SKIFF → FRIGATE → CRUISER → LEVIATHAN. Patrols fight back until you outgrow them.',
     'Eating costs 2 fuel. Warp gates jump you across the system (3 fuel). Rescue pods pay 30 cr.',
     'PIP, your pet drone, scoops metal. The Gilded Moth sells cards and alloy — hail it with T.',
@@ -3930,7 +3936,7 @@ function drawCustomPanel(ctx, world) {
   ctx.fillStyle = '#f0d47a';
   ctx.font = 'bold 20px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('SHIPYARD — SS LUMEN', x + w / 2, y + 32);
+  ctx.fillText('SHIPYARD — SS RUST TIDE', x + w / 2, y + 32);
   ctx.fillStyle = '#c8d4ff';
   ctx.font = '13px monospace';
   ctx.fillText(`Credits ◆ ${world.credits} · ${customLine(world)}`, x + w / 2, y + 56);
@@ -4005,6 +4011,32 @@ export function render(ctx, world, input) {
   // v7: the canvas backing store is 2x (2560x1440) — draw everything in
   // 1280x720 coordinates scaled 2x, so lines and text render finer.
   ctx.setTransform(2, 0, 0, 2, 0, 0);
+  // v10: flight defaults to the first-person cockpit (cockpit.js projects
+  // the same world into the forward viewport); the VIEW button / radar tap
+  // flips to the classic top-down chase view, which is the old path below.
+  const cockpitFlight = (world.phase === 'playing' || world.phase === 'paused')
+    && world.viewMode !== 'chase';
+  if (cockpitFlight) {
+    drawCockpit(ctx, world);
+    // The cockpit frame already carries the HUD (dials, radar, figures
+    // line, ticker); only the gun button + modal panels ride above it.
+    if (world.phase === 'playing') drawAttackButton(ctx, world);
+    if (world.anomaly !== null) drawAnomalyPanel(ctx, world);
+    else if (world.draft !== null) drawDraft(ctx, world);
+    else if (world.event !== null) drawEvent(ctx, world);
+    drawMarket(ctx, world);
+    drawTechPanel(ctx, world);
+    drawLogbookPanel(ctx, world);
+    drawCustomPanel(ctx, world);
+    drawBlackMarketPanel(ctx, world);
+    drawEncounter(ctx, world);
+    drawCardsView(ctx, world);
+    drawHand(ctx, world);
+    if (world.phase === 'paused') {
+      overlay(ctx, 'PAUSED', ['Press P to resume', 'Press R to restart the run'], '#c8d4ff');
+    }
+    return;
+  }
   // Staged cover shots zoom in on one huge planet (v5: Ossa-7 fills the
   // frame); normal play is zoom 1.
   const zoom = world.zoomOverride || 1;
@@ -4086,7 +4118,9 @@ export function render(ctx, world, input) {
   if (world.phase !== 'title') {
     drawHud(ctx, world);
     // v9: the ATTACK button rides bottom-right while flying.
-    if (world.phase === 'playing') drawAttackButton(ctx, world);
+    // v10: the VIEW button rides beside it in the chase view (the cockpit
+    // frame draws its own copy) — without it there is no way back.
+    if (world.phase === 'playing') { drawAttackButton(ctx, world); drawViewButton(ctx, world); }
     // Modal panels dim the whole screen: hide the log behind them (the
     // encounter already did this) so its text cannot bleed through.
     const modalOpen = world.encounter !== null || world.event !== null || world.draft !== null

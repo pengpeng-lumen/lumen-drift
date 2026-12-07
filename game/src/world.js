@@ -257,7 +257,7 @@ export function endingRank(world) {
   return { rank: 'ROOKIE OF THE DRIFT', line: 'You brought the Chart home — the next run will be bolder.' };
 }
 
-// --- v7 liveries: repaint the SS Lumen (K in flight). The stripe,
+// --- v7 liveries: repaint the SS Rust Tide (K in flight). The stripe,
 // canopy and engine trail all follow the livery.
 export function liveryOf(world) {
   return LIVERIES.find((l) => l.id === (world?.livery || 'teal')) || LIVERIES[0];
@@ -267,7 +267,7 @@ export function cycleLivery(world) {
   if (!world || world.phase !== 'playing') return false;
   const i = LIVERIES.findIndex((l) => l.id === (world.livery || 'teal'));
   world.livery = LIVERIES[(i + 1) % LIVERIES.length].id;
-  addLog(world, `SS Lumen repainted — ${liveryOf(world).name} livery`);
+  addLog(world, `SS Rust Tide repainted — ${liveryOf(world).name} livery`);
   showToast(world, `Livery: ${liveryOf(world).name}`, 2.5);
   return true;
 }
@@ -373,6 +373,7 @@ export function createWorld(seed = 1, best = null, dateStr = null) {
     wrecks: WRECKS.map((w) => ({ ...w, salvaged: false })),
     blueprints: [], // blueprint module ids salvaged from wrecks
     zoomOverride: 1, // staged screenshots frame a huge planet up close
+    viewMode: 'cockpit', // v10: first-person cockpit is the default flight view; the VIEW button / a tap on the radar scope flips to the top-down chase view
     outpost: null, // legacy alias: kept for the relay (see plantRelay)
     // v7 systems (all real, all visible in HUD/logbook/map):
     difficulty: 'standard', // title keys 1/2/3: EASY / STANDARD / HARD
@@ -1291,7 +1292,7 @@ export function endEncounterTurn(world) {
   if (world.ship.hull <= 0) {
     world.ship.hull = 0;
     world.phase = 'lost';
-    world.loseReason = `${enc.def.name} broke the SS Lumen apart.`;
+    world.loseReason = `${enc.def.name} broke the SS Rust Tide apart.`;
     world.runSummary = runSummary(world);
     world.encounter = null;
   }
@@ -1737,7 +1738,7 @@ function eatPrey(world, prey) {
     spawnFlash(world, 'rgba(240, 212, 122, 0.35)', 0.6);
     burst(world, world.ship.x, world.ship.y, '#ffd94d', 30);
     spawnFloatText(world, world.ship.x, world.ship.y - 70, `GROWTH — ${sizeTierName(world)}!`, '#ffd94d');
-    addLog(world, `The SS Lumen grows — now a ${sizeTierName(world)}-class ship · +${TIER_UP_BONUS} cr`);
+    addLog(world, `The SS Rust Tide grows — now a ${sizeTierName(world)}-class ship · +${TIER_UP_BONUS} cr`);
     showToast(world, `THE SHIP GROWS — ${sizeTierName(world)} CLASS`, 3);
   }
 }
@@ -1808,7 +1809,7 @@ function stepPrey(world, dt, input) {
       damageHull(world, PATROL_FIGHTBACK_DAMAGE); // a ram, not a bullet: the shield does not stop it
       world.hitCooldown = 1.0;
       burst(world, prey.x, prey.y, '#ff6b5e', 16);
-      addLog(world, 'A patrol fought back — the SS Lumen is too small to eat it yet');
+      addLog(world, 'A patrol fought back — the SS Rust Tide is too small to eat it yet');
       showToast(world, 'PATROL FOUGHT BACK — grow bigger first', 3);
     } else if (canEat(world, prey)) {
       if (world.ship.fuel <= EAT_FUEL_COST) {
@@ -2379,14 +2380,14 @@ export function stepWorld(world, input, dt) {
       world.hitCooldown = 1.0;
       spawnFlash(world, 'rgba(240, 212, 122, 0.5)', 0.8);
       burst(world, world.ship.x, world.ship.y, '#f0d47a', 24);
-      addLog(world, 'ESCAPE POD FIRED — the SS Lumen limps home on 25 hull');
+      addLog(world, 'ESCAPE POD FIRED — the SS Rust Tide limps home on 25 hull');
       showToast(world, 'ESCAPE POD — hull 25 · back at the station', 4);
       return;
     }
     world.ship.hull = 0;
     world.phase = 'lost';
     spawnFlash(world, 'rgba(255,40,30,0.40)', 0.8);
-    world.loseReason = 'Hull breached — the SS Lumen broke apart.';
+    world.loseReason = 'Hull breached — the SS Rust Tide broke apart.';
     world.runSummary = runSummary(world);
     addLog(world, 'Hull breached — mission lost');
     return;
@@ -2406,7 +2407,7 @@ export function launchWorld(world) {
   world.phase = 'playing';
   drawCards(world, ENCOUNTER_HAND_SIZE);
   world.cards.energy = world.cards.energyMax;
-  addLog(world, `SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol ${diffDeadlineSols(world)}`);
+  addLog(world, `SS Rust Tide away — recover 9 Echoes, survey 20 worlds, home by Sol ${diffDeadlineSols(world)}`);
   addLog(world, 'First stop: Keth-2, the rust dunes · Echo worlds: Vela-3, Iro-4, Tal-6, Ossa-7, Pyra-8, Halcyon-12, Fable-17, Kite-19, Hush-21');
   addLog(world, 'Jobs on the board: ferry the chart-scribe · salvage 40 metal · chart the outer ring');
   addLog(world, `Deck: ${world.cards.deck.length + world.cards.hand.length} cards — Ilya, Bex and Mara each dealt a signature card`);

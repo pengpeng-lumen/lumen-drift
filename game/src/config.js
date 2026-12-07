@@ -6,7 +6,7 @@
 //
 // THE FIRST CHART (our own story): forty years ago the First Crew charted
 // this system and never came home. Their ship's voice-logs — the Echoes —
-// are scattered on nine worlds. The SS Lumen's job is to recover them, finish
+// are scattered on nine worlds. The SS Rust Tide's job is to recover them, finish
 // the survey they started, and replay the Chart at the home station so the
 // colony can plot its way home. The cargo is people's voices.
 
@@ -69,7 +69,7 @@ export const CREW = [
 export const CREW_XP_PER_LEVEL = 3;
 export const CREW_MAX_LEVEL = 3;
 
-// --- v7 ship liveries: repaint the SS Lumen (K in flight). The stripe,
+// --- v7 ship liveries: repaint the SS Rust Tide (K in flight). The stripe,
 // canopy tint and engine trail all follow the livery, so a repaint is
 // visible in every screenshot, not just a menu line.
 export const LIVERIES = [
@@ -528,7 +528,7 @@ export function yieldTotal(yield_) {
 }
 
 // --- v8: eat-to-grow (Peng's rule, 2026-12-06) ---
-// Random ships drift through the system. The SS Lumen can absorb any ship
+// Random ships drift through the system. The SS Rust Tide can absorb any ship
 // smaller than itself and grows: five size tiers, each with its own name,
 // scale and appetite. Patrol craft are hostile — ram one too early and it
 // fights back; outgrow it and the bounty is yours.

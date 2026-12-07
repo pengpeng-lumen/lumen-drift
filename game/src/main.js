@@ -1,4 +1,4 @@
-// Lumen Drift — boot and game loop. Serves the canvas at 1280x720, scales it to
+// The Rust Tide — boot and game loop. Serves the canvas at 1280x720, scales it to
 // the window, and steps the world at the display's refresh rate.
 // ?shot=cover|map|cards|win stages a frozen scene for screenshots: the world
 // is built, staged, and then only rendered — never stepped — so the frame is
@@ -12,6 +12,7 @@ import { render } from './render.js';
 import { SHOT_NAMES, stageShot } from './shots.js';
 import { createWorld, launchWorld, nearStation, nearestPlanet, startScan, stepWorld, chooseEvent, chooseDraft, chooseAnomaly, buyUpgrade, toggleMarket, sellResource, firePulse, playCard, endEncounterTurn, fleeEncounter, removeCardAtStation, upgradeCardAtStation, toggleCardsView, runSummary, plantRelay, dropBeacon, cyclePowerRoute, toggleHelp, toggleTech, toggleLogbook, cycleFormation, refine, salvage, buyTechNode, cycleLivery, toggleCustom, chooseCustomSlot, chooseCustomOption, buyEscapePod, mineAsteroid, nearTrader, openBlackMarket, chooseBlackMarket, fireWeapon } from './world.js';
 import { setDifficulty } from './difficulty.js';
+import { inRadar, inViewButton, screenToCockpitTarget, toggleViewMode } from './cockpit.js';
 import { playAlarm, playDiscovery, playHit, playScanTick, playWin, playCard as playCardSound, playDraft, playClick, playLose, playShoot, toggleMute, cycleVolume, setMusicTrack, isMuted, getVolume } from './audio.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -52,9 +53,9 @@ if (shotMode) {
   stageShot(world, shotName);
   // One still frame, drawn after fonts settle; the loop below keeps painting
   // the same frame because the world is never stepped in shot mode.
-  document.title = `Lumen Drift — shot ${shotName}`;
+  document.title = `The Rust Tide — shot ${shotName}`;
 } else {
-  document.title = 'Lumen Drift — a space exploration game';
+  document.title = 'The Rust Tide — a space exploration game';
 }
 
 function fitCanvas() {
@@ -69,10 +70,16 @@ window.addEventListener('resize', fitCanvas);
 fitCanvas();
 
 // Click-to-target: convert the click from screen space to world space.
+// v10: in the cockpit view a tap picks a bearing from its x and a distance
+// from its y (low on the glass = close, up by the horizon = far); in the
+// chase view it is the old top-down offset from the ship.
 function screenToWorld(sx, sy) {
   const rect = canvas.getBoundingClientRect();
   const px = ((sx - rect.left) / rect.width) * VIEW_W;
   const py = ((sy - rect.top) / rect.height) * VIEW_H;
+  if (world.viewMode !== 'chase' && world.phase === 'playing') {
+    return screenToCockpitTarget(world.ship.x, world.ship.y, world.ship.angle, px, py);
+  }
   return { x: px - VIEW_W / 2 + world.ship.x, y: py - VIEW_H / 2 + world.ship.y };
 }
 
@@ -279,9 +286,15 @@ function frame(now) {
     if (startScan(world)) playDiscovery();
   }
   if (input.clickX !== null && input.clickY !== null && world.phase === 'playing') {
+    // v10: a tap on the VIEW button or the radar scope flips cockpit <->
+    // chase view — it never steers the ship and never fires the gun.
     // v9: a tap on the ATTACK button fires the gun — it never steers the
     // ship. Every other tap sets an auto-pilot target as before.
-    if (input.clickX >= ATTACK_BUTTON.x && input.clickX <= ATTACK_BUTTON.x + ATTACK_BUTTON.w
+    if (inViewButton(input.clickX, input.clickY)
+      || (world.viewMode !== 'chase' && inRadar(input.clickX, input.clickY))) {
+      toggleViewMode(world);
+      playClick();
+    } else if (input.clickX >= ATTACK_BUTTON.x && input.clickX <= ATTACK_BUTTON.x + ATTACK_BUTTON.w
       && input.clickY >= ATTACK_BUTTON.y && input.clickY <= ATTACK_BUTTON.y + ATTACK_BUTTON.h) {
       if (fireWeapon(world)) playShoot();
     } else {
@@ -372,7 +385,7 @@ window.__lumen = {
   get world() {
     return world;
   },
-  version: 'lumen-drift-9.0.0',
+  version: 'the-rust-tide-10.0.0',
 };
 
 requestAnimationFrame(frame);

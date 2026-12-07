@@ -1,4 +1,4 @@
-// Lumen Drift v3 — staged scenes for the entry's screenshots. Each shot builds
+// The Rust Tide v10 — staged scenes for the entry's screenshots. Each shot builds
 // a real world through the game's own state (planets, log, resources, credits,
 // Echoes, clues, jobs, crew, drones, events, drafts) and the normal render
 // path draws it, frozen in time so the pixels are reproducible.
@@ -91,7 +91,10 @@ export function stageShot(world, name) {
     world.mods.scan = 1;
     world.draftsDone = 1;
     drawCards(world, 5);
-    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
+    world.cards.hand = []; // v10 cover: no hand over the glass — the prey
+    // labels and the "HAND" header fought over the same pixels, and the
+    // deck system is the whole of shot 3 anyway.
+    addLog(world, 'SS Rust Tide away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     // v5 systems, staged: relay lit on Ossa, two beacons, fragments 2/3,
     // streak x6, power on SHIELD, and the MOTH RUN chase live (60s left).
@@ -110,14 +113,19 @@ export function stageShot(world, name) {
     world.streak = 6;
     world.powerRoute = 'SHIELD';
     world.mothRun = { until: world.time + 60 };
-    // Zoom in: Ossa-7 (radius 48) renders 144px — 40% of the frame height.
-    world.zoomOverride = 3;
+    // v10 cockpit: Ossa-7 straight ahead — the ship sits 220px off its
+    // centre, heading straight at it, so the gas giant fills the glass
+    // (projected disc radius ~250px) with the nose + dashboard below it.
+    world.zoomOverride = 1;
     const ossa = findPlanet(world, 'ossa');
-    placeShipNear(world, ossa, -62, 40); // Ossa centre lands at x 826, so its capped label lines fit the clear band between the event panel (ends x 720) and the log (starts x 930)
+    placeShipNear(world, ossa, -220, 0);
+    // v10: the beacons sit BEHIND the ship in the cover staging — in the
+    // cockpit they would project onto Ossa-7's face and tangle its labels.
+    // The route is still triangulated (the flag below), the glass stays clean.
     world.beacons = [
-      { x: world.ship.x - 130, y: world.ship.y + 100, name: 'WAYPOINT' },
-      { x: world.ship.x + 140, y: world.ship.y + 100, name: 'ECHO MARK' },
-      { x: world.ship.x + 40, y: world.ship.y - 140, name: 'SAFE HARBOUR' },
+      { x: world.ship.x - 400, y: world.ship.y + 150, name: 'WAYPOINT' },
+      { x: world.ship.x - 500, y: world.ship.y - 120, name: 'ECHO MARK' },
+      { x: world.ship.x - 350, y: world.ship.y - 260, name: 'SAFE HARBOUR' },
     ];
     // v7 on the cover: three beacons triangulate the route home, and the
     // daily contract points at Pyra-8 (not yet surveyed in this shot).
@@ -146,27 +154,30 @@ export function stageShot(world, name) {
     // v9 on the cover: the gun is live — the SPREAD CANNON is fitted, three
     // kills on the board, a pirate shot half to pieces (SOFTENED — EATABLE)
     // with two gold tracers in flight and a red pirate shot inbound, the
-    // shield at 20/25, and a damage number over the pirate. The pirate sits
-    // close (ship+70,+60) so it stays in frame at the cover's zoom 3.
+    // shield at 20/25, and a damage number over the pirate.
+    // v10: both ships sit inside the forward cone (shuttle 150 ahead and
+    // 30 to port, pirate 200 ahead and 55 to starboard) so the cockpit
+    // projection puts them in the glass, flanking Ossa-7; the tracers fly
+    // from the nose toward them. NO event panel on the cover any more.
     world.kills = 3;
     world.killStreak = 3;
     world.killStreakBest = 3;
     world.pirateKills = 1;
     world.shield = 20;
     world.prey = [
-      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 55, y: world.ship.y - 28, vx: -10, vy: 0, angle: Math.PI, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
-      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + 70, y: world.ship.y + 60, vx: 0, vy: 10, angle: 0.5, life: 4, hp: 12, maxHp: 25, fireTimer: 1.5, fleeing: false },
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 150, y: world.ship.y - 30, vx: -10, vy: 0, angle: Math.PI, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
+      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + 200, y: world.ship.y + 55, vx: 0, vy: 10, angle: 0.5, life: 4, hp: 12, maxHp: 25, fireTimer: 1.5, fleeing: false },
     ];
     world.bullets = [
-      { x: world.ship.x + 35, y: world.ship.y + 30, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.1, range: 620, from: 'player', hit: false },
-      { x: world.ship.x + 25, y: world.ship.y + 22, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.06, range: 620, from: 'player', hit: false },
-      { x: world.ship.x + 55, y: world.ship.y + 45, vx: -210, vy: -210, dmg: 4, pierce: false, life: 0.1, range: 650, from: 'pirate', hit: false },
+      { x: world.ship.x + 110, y: world.ship.y + 10, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.1, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + 95, y: world.ship.y - 5, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.06, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + 170, y: world.ship.y + 40, vx: -210, vy: -210, dmg: 4, pierce: false, life: 0.1, range: 650, from: 'pirate', hit: false },
     ];
-    spawnFloatText(world, world.ship.x + 70, world.ship.y + 32, '-6', '#ffd34d');
-    spawnFloatText(world, world.ship.x, world.ship.y - 46, 'EATEN SHUTTLE +25cr', '#f0d47a');
+    spawnFloatText(world, world.ship.x + 200, world.ship.y + 25, '-6', '#ffd34d');
+    spawnFloatText(world, world.ship.x + 150, world.ship.y - 55, 'EATEN SHUTTLE +25cr', '#f0d47a');
     addLog(world, 'Absorbed a SHUTTLE — +25 cr · the ship grows');
     world.mouseTarget = { x: ossa.x, y: ossa.y };
-    world.event = { def: EVENTS[0] };
+    world.event = null;
     world.eventsDone = ['choir'];
     return true;
   }
@@ -185,7 +196,7 @@ export function stageShot(world, name) {
     world.mods.scan = 1;
     world.mods.ear = 1;
     drawCards(world, 5);
-    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
+    addLog(world, 'SS Rust Tide away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     // v5 on the map: relay lit on Ossa-7, two named beacons, fragments 1/3.
     world.relay = { planetId: 'ossa', name: 'Ossa-7' };
@@ -258,7 +269,7 @@ export function stageShot(world, name) {
     surveyPlanet(world, 'halcyon', 460);
     world.drones = 1;
     world.draftsDone = 2;
-    addLog(world, 'SS Lumen away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
+    addLog(world, 'SS Rust Tide away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     const fable = findPlanet(world, 'fable');
     placeShipNear(world, fable, -(fable.size + 70), 40);
