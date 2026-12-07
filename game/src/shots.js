@@ -116,16 +116,31 @@ export function stageShot(world, name) {
     // v10 cockpit: Ossa-7 straight ahead — the ship sits 220px off its
     // centre, heading straight at it, so the gas giant fills the glass
     // (projected disc radius ~250px) with the nose + dashboard below it.
+    // v11: the ship sits INSIDE Ossa's orbit, heading outward at it — so
+    // the Comet Moth (fixed 2920 orbit) can sit ahead of the ship instead
+    // of behind it, which is where it was when the ship sat outside.
     world.zoomOverride = 1;
     const ossa = findPlanet(world, 'ossa');
-    placeShipNear(world, ossa, -220, 0);
+    const ossaPos = planetPosition(ossa);
+    const ossaR = Math.hypot(ossaPos.x, ossaPos.y);
+    world.ship.x = ossaPos.x - (ossaPos.x / ossaR) * 220;
+    world.ship.y = ossaPos.y - (ossaPos.y / ossaR) * 220;
+    world.ship.vx = 0;
+    world.ship.vy = 0;
+    world.ship.angle = Math.atan2(ossaPos.y, ossaPos.x);
+    // Heading-relative frame for everything staged below: the ship no
+    // longer points east, so absolute +x offsets would land behind it.
+    const fwdX = Math.cos(world.ship.angle);
+    const fwdY = Math.sin(world.ship.angle);
+    const rgtX = -fwdY;
+    const rgtY = fwdX;
     // v10: the beacons sit BEHIND the ship in the cover staging — in the
     // cockpit they would project onto Ossa-7's face and tangle its labels.
     // The route is still triangulated (the flag below), the glass stays clean.
     world.beacons = [
-      { x: world.ship.x - 400, y: world.ship.y + 150, name: 'WAYPOINT' },
-      { x: world.ship.x - 500, y: world.ship.y - 120, name: 'ECHO MARK' },
-      { x: world.ship.x - 350, y: world.ship.y - 260, name: 'SAFE HARBOUR' },
+      { x: world.ship.x - fwdX * 400 - rgtX * 150, y: world.ship.y - fwdY * 400 - rgtY * 150, name: 'WAYPOINT' },
+      { x: world.ship.x - fwdX * 500 + rgtX * 120, y: world.ship.y - fwdY * 500 + rgtY * 120, name: 'ECHO MARK' },
+      { x: world.ship.x - fwdX * 350 - rgtX * 260, y: world.ship.y - fwdY * 350 - rgtY * 260, name: 'SAFE HARBOUR' },
     ];
     // v7 on the cover: three beacons triangulate the route home, and the
     // daily contract points at Pyra-8 (not yet surveyed in this shot).
@@ -159,23 +174,46 @@ export function stageShot(world, name) {
     // 30 to port, pirate 200 ahead and 55 to starboard) so the cockpit
     // projection puts them in the glass, flanking Ossa-7; the tracers fly
     // from the nose toward them. NO event panel on the cover any more.
+    // v11: all of it staged in the heading frame (fwd/rgt above), since
+    // the ship's heading is the outward radial now, not east.
     world.kills = 3;
     world.killStreak = 3;
     world.killStreakBest = 3;
     world.pirateKills = 1;
     world.shield = 20;
     world.prey = [
-      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 150, y: world.ship.y - 30, vx: -10, vy: 0, angle: Math.PI, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
-      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + 200, y: world.ship.y + 55, vx: 0, vy: 10, angle: 0.5, life: 4, hp: 12, maxHp: 25, fireTimer: 1.5, fleeing: false },
+      { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + fwdX * 150 - rgtX * 30, y: world.ship.y + fwdY * 150 - rgtY * 30, vx: -10, vy: 0, angle: Math.PI, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
+      { kind: 'pirate', name: 'PIRATE', size: 2, x: world.ship.x + fwdX * 200 + rgtX * 55, y: world.ship.y + fwdY * 200 + rgtY * 55, vx: 0, vy: 10, angle: 0.5, life: 4, hp: 12, maxHp: 25, fireTimer: 1.5, fleeing: false },
     ];
     world.bullets = [
-      { x: world.ship.x + 110, y: world.ship.y + 10, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.1, range: 620, from: 'player', hit: false },
-      { x: world.ship.x + 95, y: world.ship.y - 5, vx: 398, vy: 334, dmg: 6, pierce: false, life: 0.06, range: 620, from: 'player', hit: false },
-      { x: world.ship.x + 170, y: world.ship.y + 40, vx: -210, vy: -210, dmg: 4, pierce: false, life: 0.1, range: 650, from: 'pirate', hit: false },
+      { x: world.ship.x + fwdX * 110 - rgtX * 8, y: world.ship.y + fwdY * 110 - rgtY * 8, vx: fwdX * 520 - rgtX * 40, vy: fwdY * 520 - rgtY * 40, dmg: 6, pierce: false, life: 0.1, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + fwdX * 95 + rgtX * 8, y: world.ship.y + fwdY * 95 + rgtY * 8, vx: fwdX * 520 + rgtX * 40, vy: fwdY * 520 + rgtY * 40, dmg: 6, pierce: false, life: 0.06, range: 620, from: 'player', hit: false },
+      { x: world.ship.x + fwdX * 170 + rgtX * 40, y: world.ship.y + fwdY * 170 + rgtY * 40, vx: -fwdX * 300, vy: -fwdY * 300, dmg: 4, pierce: false, life: 0.1, range: 650, from: 'pirate', hit: false },
     ];
-    spawnFloatText(world, world.ship.x + 200, world.ship.y + 25, '-6', '#ffd34d');
-    spawnFloatText(world, world.ship.x + 150, world.ship.y - 55, 'EATEN SHUTTLE +25cr', '#f0d47a');
+    spawnFloatText(world, world.ship.x + fwdX * 200 + rgtX * 25, world.ship.y + fwdY * 200 + rgtY * 25, '-6', '#ffd34d');
+    spawnFloatText(world, world.ship.x + fwdX * 150 - rgtX * 55, world.ship.y + fwdY * 150 - rgtY * 55, 'EATEN SHUTTLE +25cr', '#f0d47a');
     addLog(world, 'Absorbed a SHUTTLE — +25 cr · the ship grows');
+    // v11 on the cover: the creatures join the frame — the Comet Moth
+    // rides 12° to port of the ship's radial bearing (its orbit puts it
+    // ahead, wings and tail in the glass beside Ossa-7), the Gilded Moth
+    // is staged 420px ahead and 160px to starboard (gold wings beside
+    // Ossa-7), and Pip rides just off the nose to starboard, clear of the
+    // comet's label. The focal is still one giant planet + the dashboard
+    // — no new panels, no extra text rows.
+    const mothTX = world.ship.x + fwdX * 420 + rgtX * 160;
+    const mothTY = world.ship.y + fwdY * 420 + rgtY * 160;
+    world.trader.angle = Math.atan2(mothTY, mothTX);
+    world.trader.orbit = Math.hypot(mothTX, mothTY);
+    world.trader.x = mothTX;
+    world.trader.y = mothTY;
+    // The Comet Moth sits 12° to port of the ship's radial bearing — in
+    // the glass beside Ossa-7, not behind it (on the ship's bearing it
+    // hides inside the giant's disc).
+    world.comet.angle = Math.atan2(world.ship.y, world.ship.x) - 0.21;
+    world.comet.x = Math.cos(world.comet.angle) * 2920;
+    world.comet.y = Math.sin(world.comet.angle) * 2920;
+    world.pet.x = world.ship.x + fwdX * 90 + rgtX * 120;
+    world.pet.y = world.ship.y + fwdY * 90 + rgtY * 120;
     world.mouseTarget = { x: ossa.x, y: ossa.y };
     world.event = null;
     world.eventsDone = ['choir'];
@@ -251,6 +289,22 @@ export function stageShot(world, name) {
       { kind: 'shuttle', name: 'SHUTTLE', size: 1, x: world.ship.x + 300, y: world.ship.y - 200, vx: 0, vy: 0, angle: 0, life: 2, hp: 10, maxHp: 10, fireTimer: 0, fleeing: false },
       { kind: 'freighter', name: 'FREIGHTER', size: 2, x: world.ship.x - 500, y: world.ship.y + 350, vx: 0, vy: 0, angle: 2, life: 2, hp: 20, maxHp: 20, fireTimer: 0, fleeing: false },
     ];
+    // v11 on the map: the creatures are in frame — the Gilded Moth sails
+    // 300px off the bow, the Comet Moth rides the ship's bearing, Pip
+    // rides just off the nose, so the map shows the living systems too.
+    const mFwdX = Math.cos(world.ship.angle);
+    const mFwdY = Math.sin(world.ship.angle);
+    const mTX = world.ship.x + mFwdX * 1400 - mFwdY * 600;
+    const mTY = world.ship.y + mFwdY * 1400 + mFwdX * 600;
+    world.trader.angle = Math.atan2(mTY, mTX);
+    world.trader.orbit = Math.hypot(mTX, mTY);
+    world.trader.x = mTX;
+    world.trader.y = mTY;
+    world.comet.angle = Math.atan2(world.ship.y, world.ship.x);
+    world.comet.x = Math.cos(world.comet.angle) * 2920;
+    world.comet.y = Math.sin(world.comet.angle) * 2920;
+    world.pet.x = world.ship.x + 60;
+    world.pet.y = world.ship.y + 40;
     world.rescuePod = { x: world.ship.x + 420, y: world.ship.y + 260, vx: 0, vy: 0, life: 40 };
     world.phase = 'map';
     return true;
@@ -272,7 +326,15 @@ export function stageShot(world, name) {
     addLog(world, 'SS Rust Tide away — recover 9 Echoes, survey 20 worlds, home by Sol 48');
     world.log.sort((a, b) => a.t - b.t);
     const fable = findPlanet(world, 'fable');
-    placeShipNear(world, fable, -(fable.size + 70), 40);
+    // v11: inside Fable's orbit, heading outward at it — same geometry as
+    // the cover, so the Comet Moth can sit ahead of the ship in the glass.
+    const fablePos = planetPosition(fable);
+    const fableR = Math.hypot(fablePos.x, fablePos.y);
+    world.ship.x = fablePos.x - (fablePos.x / fableR) * (fable.size + 70);
+    world.ship.y = fablePos.y - (fablePos.y / fableR) * (fable.size + 70);
+    world.ship.vx = 0;
+    world.ship.vy = 0;
+    world.ship.angle = Math.atan2(fablePos.y, fablePos.x);
     world.ship.fuel = 74;
     world.phase = 'title';
     launchWorld(world);
@@ -285,6 +347,19 @@ export function stageShot(world, name) {
     // The encounter flash is frozen ON in a staged render (time never
     // advances) — clear it so the shot is not washed red.
     world.flash = null;
+    // v11: the creatures are in the glass behind the encounter — the
+    // Comet Moth on the ship's bearing, the Gilded Moth off the bow.
+    const cFwdX = Math.cos(world.ship.angle);
+    const cFwdY = Math.sin(world.ship.angle);
+    const cTX = world.ship.x + cFwdX * 420 - cFwdY * 200;
+    const cTY = world.ship.y + cFwdY * 420 + cFwdX * 200;
+    world.trader.angle = Math.atan2(cTY, cTX);
+    world.trader.orbit = Math.hypot(cTX, cTY);
+    world.trader.x = cTX;
+    world.trader.y = cTY;
+    world.comet.angle = Math.atan2(world.ship.y, world.ship.x) - 0.21;
+    world.comet.x = Math.cos(world.comet.angle) * 2920;
+    world.comet.y = Math.sin(world.comet.angle) * 2920;
     return true;
   }
 

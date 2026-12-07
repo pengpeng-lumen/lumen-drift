@@ -149,16 +149,52 @@ function label(ctx, text, x, y, size, color, align = 'center') {
   // Centre-aligned labels are clamped inside the glass so an object at
   // the viewport edge (trader, warp gate, wreck) never paints half its
   // name off the screen; left-aligned labels (top bar, ticker) are untouched.
+  // v11: labels high on the glass (y < 270) are also kept clear of the two
+  // diagonal canopy struts, which are drawn last and would otherwise cover
+  // the middle of any long label that crosses them (the trader's label
+  // was unreadable on the v10 cover for exactly this reason).
   ctx.fillStyle = color;
   ctx.font = `bold ${size}px monospace`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   if (align === 'center') {
     const w = ctx.measureText(text).width;
-    x = Math.max(w / 2 + 8, Math.min(VIEW_W - w / 2 - 8, x));
+    // 30px clear of each 22px side pillar (drawn last, it would eat the
+    // first letters of any label that touches the glass edge — the v11
+    // cover lost "On" off Onyx-14 and "Si" off "Silent seas" that way).
+    x = Math.max(w / 2 + 30, Math.min(VIEW_W - w / 2 - 30, x));
+    if (y < 270) x = Math.max(250, Math.min(1030, x));
   }
   ctx.fillText(text, x, y);
   ctx.textAlign = 'left';
+}
+
+// --- v11 motion helpers (pure, unit-tested): shooting stars + shake ---
+// A shooting star crosses the glass every ~4 s, deterministic in mission
+// time so staged screenshots are reproducible: 3 lanes, one streak each.
+export function shootingStarAt(time, k) {
+  const cycle = 4;
+  const t = ((time + k * 1.33) % cycle + cycle) % cycle;
+  if (t > 0.9) return null;
+  const p = t / 0.9;
+  const sx0 = 260 + hash(k, 11) * 760;
+  const sy0 = 60 + hash(k, 12) * 160;
+  const dx = 160 + hash(k, 13) * 120;
+  const dy = 26 + hash(k, 14) * 30;
+  return { x0: sx0 + dx * p, y0: sy0 + dy * p, x1: sx0 + dx * p - dx * 0.22, y1: sy0 + dy * p - dy * 0.22, alpha: 1 - p };
+}
+// Nebula shimmer: slow breathing glow, phase per nebula, 0.64..1.
+export function nebulaShimmer(time, phase) {
+  return 0.82 + 0.18 * Math.sin(time * 0.6 + phase);
+}
+// Camera shake amount 0..1: thrust rumble + a kick while the gun fires.
+// Dials stay readable — the shake only ever moves the viewport, never the
+// dashboard overlay (drawCockpit translates the viewport, then restores).
+export function shakeAmount(speed, fireCooldown) {
+  const thrust = clamp((speed - 150) / 430, 0, 1);
+  const tremor = speed > 30 ? 0.08 : 0;
+  const kick = (fireCooldown ?? 0) > 0.15 ? 0.3 : 0;
+  return clamp(thrust + tremor + kick, 0, 1);
 }
 
 // --- The forward viewport: everything the pilot sees through the glass ---
@@ -181,14 +217,17 @@ function drawStars(ctx, world) {
       if (sy < -10 || sy > COCKPIT.DASH_TOP + 10) continue;
       const bright = hash(i, layer * 7 + 3);
       const size = layer === 0 ? 1 : layer === 1 ? 1.6 : 2.4;
-      const alpha = 0.35 + layer * 0.25 + bright * 0.25;
+      // v11: stars twinkle — a slow sine per star, so the sky feels alive
+      // even when the ship is still.
+      const twinkle = 0.72 + 0.28 * Math.sin(world.time * 2 + i * 1.7 + layer);
+      const alpha = (0.35 + layer * 0.25 + bright * 0.25) * twinkle;
       ctx.fillStyle = bright > 0.85 ? `rgba(255, 240, 200, ${alpha})` : `rgba(232, 238, 255, ${alpha})`;
-      if (speed > 60 && layer === 2) {
+      if (speed > 40 && layer === 2) {
         // Streak: a short line radiating away from the vanishing point.
         const dx = sx - COCKPIT.CX;
         const dy = sy - COCKPIT.HORIZON;
         const len = Math.hypot(dx, dy) || 1;
-        const streak = clamp(speed / 430, 0, 1) * 14;
+        const streak = clamp(speed / 430, 0, 1) * 22;
         ctx.strokeStyle = ctx.fillStyle;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -200,6 +239,20 @@ function drawStars(ctx, world) {
       }
     }
   }
+  // v11: shooting stars — one streak always somewhere in the glass.
+  for (let k = 0; k < 3; k++) {
+    const s = shootingStarAt(world.time, k);
+    if (!s) continue;
+    const g = ctx.createLinearGradient(s.x0, s.y0, s.x1, s.y1);
+    g.addColorStop(0, `rgba(255, 250, 230, ${0.9 * s.alpha})`);
+    g.addColorStop(1, 'rgba(255, 250, 230, 0)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(s.x0, s.y0);
+    ctx.lineTo(s.x1, s.y1);
+    ctx.stroke();
+  }
 }
 
 function drawNebulaGlows(ctx, world) {
@@ -209,9 +262,11 @@ function drawNebulaGlows(ctx, world) {
     if (!p.visible) continue;
     const r = clamp(nb.r * p.scale * 0.35, 40, 520);
     if (p.sx < -r || p.sx > VIEW_W + r || p.sy < -r || p.sy > COCKPIT.DASH_TOP + r) continue;
+    // v11: nebulae shimmer — the glow breathes slowly instead of sitting flat.
+    const shimmer = nebulaShimmer(world.time, nb.x * 0.001 + nb.y * 0.0017);
     const g = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r);
-    g.addColorStop(0, hexA(nb.color, 0.32));
-    g.addColorStop(0.6, hexA(nb.color, 0.13));
+    g.addColorStop(0, hexA(nb.color, 0.32 * shimmer));
+    g.addColorStop(0.6, hexA(nb.color, 0.13 * shimmer));
     g.addColorStop(1, hexA(nb.color, 0));
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -300,7 +355,7 @@ function drawEntity(ctx, world, e) {
       if (showLabel) {
         const tag = `${p.surveyed ? '✓ ' : ''}${p.echo && !p.surveyed ? '♪ ' : ''}${p.name}`;
         label(ctx, tag, e.sx, e.sy - pr - 14, 13, p.surveyed ? '#8fe8dd' : '#e8eeff');
-        if (pr > 30) label(ctx, `${p.kind} · ${Math.round(e.depth)}px`, e.sx, e.sy + pr + 15, 11, 'rgba(200, 212, 255, 0.8)');
+        if (pr > 30 && e.sy + pr + 15 < 470) label(ctx, `${p.kind} · ${Math.round(e.depth)}px`, e.sx, e.sy + pr + 15, 11, 'rgba(200, 212, 255, 0.8)');
       }
       if (world.scan && world.scan.planet && world.scan.planet.id === p.id) {
         ctx.strokeStyle = '#8fe8dd';
@@ -327,13 +382,47 @@ function drawEntity(ctx, world, e) {
       break;
     }
     case 'comet': {
-      const cr = r(world.comet.size);
-      const tail = cr * 4;
+      // v11: the Comet Moth is a CREATURE now, not a snowball — a glowing
+      // nucleus with big translucent moth wings that flap slowly, a long
+      // tail, and a halo, so it reads at a glance through the glass.
+      const cr = clamp(world.comet.size * e.scale * 1.5, 6, 130);
+      const flap = Math.sin(world.time * 3) * 0.45;
+      const halo = ctx.createRadialGradient(e.sx, e.sy, 0, e.sx, e.sy, cr * 3.2);
+      halo.addColorStop(0, 'rgba(190, 240, 250, 0.35)');
+      halo.addColorStop(0.5, 'rgba(240, 212, 122, 0.12)');
+      halo.addColorStop(1, 'rgba(190, 240, 250, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(e.sx, e.sy, cr * 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      // Wings: two pairs, upper big + lower small, flapping around the head.
+      ctx.save();
+      ctx.translate(e.sx, e.sy);
+      ctx.rotate(-0.5);
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(1, side);
+        ctx.rotate(flap * side * 0.4);
+        ctx.fillStyle = 'rgba(240, 212, 122, 0.45)';
+        ctx.strokeStyle = 'rgba(255, 240, 200, 0.8)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(-cr * 0.9, -cr * 1.1, cr * 1.5, cr * 0.85, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(168, 232, 240, 0.4)';
+        ctx.beginPath();
+        ctx.ellipse(-cr * 0.7, -cr * 2.1, cr * 0.9, cr * 0.5, -0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      const tail = cr * 5;
       const tg = ctx.createLinearGradient(e.sx, e.sy, e.sx - tail, e.sy - tail * 0.3);
-      tg.addColorStop(0, 'rgba(190, 240, 250, 0.85)');
+      tg.addColorStop(0, 'rgba(190, 240, 250, 0.9)');
       tg.addColorStop(1, 'rgba(190, 240, 250, 0)');
       ctx.strokeStyle = tg;
-      ctx.lineWidth = Math.max(2, cr * 0.5);
+      ctx.lineWidth = Math.max(3, cr * 0.6);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(e.sx, e.sy);
@@ -341,7 +430,7 @@ function drawEntity(ctx, world, e) {
       ctx.stroke();
       ctx.lineCap = 'butt';
       disc(ctx, e.sx, e.sy, cr, '#dff8ff', '#7ab8c8', '#ffffff');
-      label(ctx, world.mothRun !== null && !world.mothCaught ? '☄ COMET MOTH — CATCH IT! +150cr' : '☄ COMET MOTH', e.sx, e.sy + cr + 14, 12, '#a8e8f0');
+      label(ctx, world.mothRun !== null && !world.mothCaught ? '☄ COMET MOTH — CATCH IT! +150cr' : '☄ COMET MOTH · THE MAIL MOTH', e.sx, e.sy + cr * 2.6 + 14, 13, '#a8e8f0');
       break;
     }
     case 'blackhole': {
@@ -412,7 +501,7 @@ function drawEntity(ctx, world, e) {
       ctx.fillRect(-wr, -wr * 0.3, wr, wr * 0.6);
       ctx.fillRect(wr * 0.2, -wr * 0.3, wr, wr * 0.6);
       ctx.restore();
-      if (e.scale > 0.12 && e.depth < 1200) label(ctx, w.salvaged ? `✓ ${w.name}` : `${w.name} — Z to salvage`, e.sx, e.sy + wr + 12, 11, w.salvaged ? '#8fe8dd' : '#f0d47a');
+      if (e.scale > 0.12 && e.depth < 1200 && e.sy + wr + 12 < 470) label(ctx, w.salvaged ? `✓ ${w.name}` : `${w.name} — Z to salvage`, e.sx, e.sy + wr + 12, 11, w.salvaged ? '#8fe8dd' : '#f0d47a');
       break;
     }
     case 'gate': {
@@ -510,10 +599,37 @@ function drawEntity(ctx, world, e) {
       break;
     }
     case 'trader': {
-      const tr = clamp(30 * e.scale, 6, 70);
+      // v11: THE GILDED MOTH is a moth-ship now — big gold wings flapping
+      // slowly, a glowing body, antennae, a halo — unmistakable in the glass.
+      const tr = clamp(30 * e.scale, 8, 110);
+      const halo = ctx.createRadialGradient(e.sx, e.sy, 0, e.sx, e.sy, tr * 3);
+      halo.addColorStop(0, 'rgba(255, 217, 77, 0.3)');
+      halo.addColorStop(1, 'rgba(255, 217, 77, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(e.sx, e.sy, tr * 3, 0, Math.PI * 2);
+      ctx.fill();
+      const flapT = Math.sin(world.time * 1.5) * 0.3;
       ctx.save();
       ctx.translate(e.sx, e.sy);
       ctx.rotate(wrapAngle(Math.atan2(world.ship.y - world.trader.y, world.ship.x - world.trader.x) - world.ship.angle) + Math.PI / 2);
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(1, side);
+        ctx.rotate(flapT * side * 0.5);
+        ctx.fillStyle = 'rgba(232, 200, 138, 0.55)';
+        ctx.strokeStyle = 'rgba(255, 217, 77, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(0, -tr * 1.15, tr * 1.15, tr * 0.8, side * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(0, -tr * 2.0, tr * 0.7, tr * 0.45, side * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      // Body: the old gold dart, bigger, with a bright gold heart.
       ctx.fillStyle = '#e8c88a';
       ctx.beginPath();
       ctx.moveTo(tr, 0);
@@ -522,9 +638,25 @@ function drawEntity(ctx, world, e) {
       ctx.lineTo(-tr * 0.7, -tr * 0.55);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = '#ffd94d';
+      ctx.beginPath();
+      ctx.arc(tr * 0.25, 0, tr * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      // Antennae, sweeping forward.
+      ctx.strokeStyle = 'rgba(255, 217, 77, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(tr * 0.9, -tr * 0.15);
+      ctx.quadraticCurveTo(tr * 1.5, -tr * 0.7, tr * 1.7, -tr * 0.3);
+      ctx.moveTo(tr * 0.9, tr * 0.15);
+      ctx.quadraticCurveTo(tr * 1.5, tr * 0.7, tr * 1.7, tr * 0.3);
+      ctx.stroke();
       ctx.restore();
-      if (e.depth < 1500) label(ctx, 'THE GILDED MOTH — BLACK MARKET', e.sx, e.sy - tr - 12, 12, '#ffd94d');
-      if (world.traderNear) label(ctx, 'press T to trade', e.sx, e.sy + tr + 14, 11, '#f0d47a');
+      // v11: the name rides ABOVE the moth, short — the long label used to
+      // cross the canopy strut; the label() strut clamp now keeps it clear.
+      // (Below the moth it fell behind the dashboard when the moth flew low.)
+      if (e.depth < 1500) label(ctx, '★ THE GILDED MOTH ★', e.sx, e.sy - tr * 2.6 - 12, 13, '#ffd94d');
+      if (world.traderNear) label(ctx, 'press T to trade · BLACK MARKET', e.sx, e.sy - tr * 2.6 - 30, 12, '#f0d47a');
       break;
     }
     case 'rescue': {
@@ -541,12 +673,57 @@ function drawEntity(ctx, world, e) {
       break;
     }
     case 'pet': {
-      const pr = clamp(7 * e.scale, 3, 14);
-      ctx.fillStyle = '#9be8ff';
+      // v11: Pip is a visible companion now, not a speck — a glowing drone
+      // with an eye, antenna and fast-flapping wings, riding just off the nose.
+      const pr = clamp(7 * e.scale, 6, 26);
+      const halo = ctx.createRadialGradient(e.sx, e.sy, 0, e.sx, e.sy, pr * 2.6);
+      halo.addColorStop(0, 'rgba(155, 232, 255, 0.4)');
+      halo.addColorStop(1, 'rgba(155, 232, 255, 0)');
+      ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(e.sx, e.sy, pr, 0, Math.PI * 2);
+      ctx.arc(e.sx, e.sy, pr * 2.6, 0, Math.PI * 2);
       ctx.fill();
-      label(ctx, `PIP Lv${world.pet.level}`, e.sx, e.sy - pr - 10, 10, '#9be8ff');
+      const flapP = Math.sin(world.time * 8) * 0.5;
+      ctx.save();
+      ctx.translate(e.sx, e.sy);
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.scale(1, side);
+        ctx.rotate(flapP * side * 0.5);
+        ctx.fillStyle = 'rgba(155, 232, 255, 0.5)';
+        ctx.beginPath();
+        ctx.ellipse(0, -pr * 1.1, pr * 0.9, pr * 0.5, side * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#9be8ff';
+      ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Eye + antenna + scoop claw.
+      ctx.fillStyle = '#0a1220';
+      ctx.beginPath();
+      ctx.arc(pr * 0.35, 0, pr * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(pr * 0.45, -pr * 0.12, pr * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#9be8ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -pr);
+      ctx.lineTo(0, -pr * 1.7);
+      ctx.stroke();
+      ctx.fillStyle = '#f0d47a';
+      ctx.beginPath();
+      ctx.arc(0, -pr * 1.8, pr * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      label(ctx, `PIP · Lv${world.pet.level} · PET DRONE`, e.sx, e.sy - pr * 2.2 - 10, 12, '#9be8ff');
       break;
     }
     case 'scannable': {
@@ -597,22 +774,37 @@ function drawBulletsCockpit(ctx, world) {
     const p = projectCockpit(x, y, angle, b.x, b.y);
     if (!p.visible) continue;
     const color = b.from === 'pirate' ? '#ff6b5e' : '#ffd34d';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
+    let x0;
+    let y0;
     if (b.from === 'player') {
       // Player tracers leave the nose gun, bottom-centre of the glass.
-      ctx.moveTo(COCKPIT.CX, COCKPIT.DASH_TOP - 8);
-      ctx.lineTo(p.sx, p.sy);
+      x0 = COCKPIT.CX;
+      y0 = COCKPIT.DASH_TOP - 8;
     } else {
-      const tail = projectCockpit(x, y, angle, b.x - b.vx * 0.06, b.y - b.vy * 0.06);
-      ctx.moveTo(tail.visible ? tail.sx : p.sx, tail.visible ? tail.sy : p.sy);
-      ctx.lineTo(p.sx, p.sy);
+      // v11: pirate tracers are longer — a 0.12 s tail, so incoming fire
+      // reads as a streak, not a dot.
+      const tail = projectCockpit(x, y, angle, b.x - b.vx * 0.12, b.y - b.vy * 0.12);
+      x0 = tail.visible ? tail.sx : p.sx;
+      y0 = tail.visible ? tail.sy : p.sy;
     }
+    // v11: tracers glow — a wide faint pass under a bright core, plus a
+    // hot head, so gunfire pops against the starfield.
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(p.sx, p.sy);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(p.sx, p.sy);
     ctx.stroke();
     ctx.fillStyle = b.from === 'pirate' ? '#ffb3ad' : '#fff3c4';
     ctx.beginPath();
-    ctx.arc(p.sx, p.sy, 3, 0, Math.PI * 2);
+    ctx.arc(p.sx, p.sy, 4, 0, Math.PI * 2);
     ctx.fill();
   }
   // The gun's target reticle rides on the ship it will hit.
@@ -672,12 +864,21 @@ function drawNose(ctx, world) {
   ctx.stroke();
   ctx.fillStyle = livery;
   ctx.fillRect(cx - 4, top + 6, 8, COCKPIT.DASH_TOP - top - 6);
-  // Muzzle flash when the gun just fired.
-  if ((world.fireCooldown ?? 0) > 0.2) {
+  // Muzzle flash when the gun just fired — v11: bigger, with rays.
+  if ((world.fireCooldown ?? 0) > 0.05) {
     ctx.fillStyle = 'rgba(255, 211, 77, 0.85)';
     ctx.beginPath();
-    ctx.arc(cx, top - 4, 10, 0, Math.PI * 2);
+    ctx.arc(cx, top - 4, 16, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 243, 196, 0.9)';
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 4; k++) {
+      const a = -Math.PI / 2 + (k - 1.5) * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, top - 4);
+      ctx.lineTo(cx + Math.cos(a) * 26, top - 4 + Math.sin(a) * 26);
+      ctx.stroke();
+    }
   }
 }
 
@@ -947,12 +1148,13 @@ export function drawCockpitFrame(ctx, world) {
 export function drawCockpit(ctx, world) {
   ctx.fillStyle = '#04060f';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  // Camera shake on thrust (the drift idea): the whole viewport trembles
-  // a few pixels when the engines burn.
+  // v11: stronger camera shake — thrust rumble, a kick while the gun
+  // fires, a constant engine tremor. The shake only ever moves the
+  // viewport (inside this save/restore); the dashboard stays steady.
   const speed = Math.hypot(world.ship.vx, world.ship.vy);
-  const shake = speed > 200 ? (speed - 200) / 430 : 0;
+  const shake = shakeAmount(speed, world.fireCooldown ?? 0);
   ctx.save();
-  if (shake > 0) ctx.translate((Math.random() - 0.5) * shake * 6, (Math.random() - 0.5) * shake * 6);
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * shake * 10, (Math.random() - 0.5) * shake * 10);
   drawNebulaGlows(ctx, world);
   drawStars(ctx, world);
   const entities = collectEntities(world);

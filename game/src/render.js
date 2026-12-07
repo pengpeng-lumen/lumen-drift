@@ -1000,16 +1000,16 @@ function drawComet(ctx, world, camX, camY, zoom) {
   const c = world.comet;
   const sx = (c.x - camX) * zoom + VIEW_W / 2;
   const sy = (c.y - camY) * zoom + VIEW_H / 2;
-  if (sx < -200 || sx > VIEW_W + 200 || sy < -200 || sy > VIEW_H + 200) return;
-  // Tail: a fading gradient plume, bright at the head, gone at the end.
-  const tailLen = 110 * zoom;
+  if (sx < -260 || sx > VIEW_W + 260 || sy < -260 || sy > VIEW_H + 260) return;
+  // v11: the Comet Moth is a creature — long tail, glowing wings that flap.
+  const tailLen = 170 * zoom;
   const tx = sx - Math.cos(c.angle) * tailLen;
   const ty = sy - Math.sin(c.angle) * tailLen;
   const tg = ctx.createLinearGradient(sx, sy, tx, ty);
-  tg.addColorStop(0, 'rgba(190, 240, 250, 0.85)');
+  tg.addColorStop(0, 'rgba(190, 240, 250, 0.9)');
   tg.addColorStop(1, 'rgba(190, 240, 250, 0)');
   ctx.strokeStyle = tg;
-  ctx.lineWidth = 7 * zoom;
+  ctx.lineWidth = 9 * zoom;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(sx, sy);
@@ -1022,13 +1022,37 @@ function drawComet(ctx, world, camX, camY, zoom) {
   ctx.lineTo(tx * 0.6 + sx * 0.4, ty * 0.6 + sy * 0.4);
   ctx.stroke();
   ctx.lineCap = 'butt';
+  // Moth wings: two pairs flapping around the nucleus, gold + cyan.
+  const flap = Math.sin(world.time * 3) * 0.4;
+  const wr = c.size * zoom * 1.6;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(c.angle);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(1, side);
+    ctx.rotate(flap * side * 0.4);
+    ctx.fillStyle = 'rgba(240, 212, 122, 0.45)';
+    ctx.strokeStyle = 'rgba(255, 240, 200, 0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(-wr * 0.6, -wr * 0.8, wr * 1.1, wr * 0.6, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(168, 232, 240, 0.4)';
+    ctx.beginPath();
+    ctx.ellipse(-wr * 0.5, -wr * 1.5, wr * 0.65, wr * 0.35, -0.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
   // Head: a glowing icy nucleus.
-  starburst(ctx, sx, sy, c.size * zoom * 1.6, 6, 'rgba(200, 240, 255, 0.5)', false);
-  celDisc(ctx, sx, sy, c.size * zoom, '#dff8ff', '#7ab8c8', '#ffffff', 2);
+  starburst(ctx, sx, sy, c.size * zoom * 2, 6, 'rgba(200, 240, 255, 0.5)', false);
+  celDisc(ctx, sx, sy, c.size * zoom * 1.2, '#dff8ff', '#7ab8c8', '#ffffff', 2);
   const mothLabel = world.mothRun !== null && !world.mothCaught
     ? '☄ COMET MOTH — CATCH IT! +150cr'
     : c.surveyed ? '✓ COMET MOTH' : '☄ COMET MOTH — press E to scan';
-  mangaText(ctx, mothLabel, sx, sy + c.size * zoom + 12, Math.max(12, 13 * zoom), world.mothRun !== null && !world.mothCaught ? '#f0d47a' : '#a8e8f0', 'center');
+  mangaText(ctx, mothLabel, sx, sy + c.size * zoom * 2.2 + 12, Math.max(12, 13 * zoom), world.mothRun !== null && !world.mothCaught ? '#f0d47a' : '#a8e8f0', 'center');
 }
 function drawMines(ctx, world, camX, camY, zoom) {
   for (const m of world.mines) {
@@ -3861,35 +3885,60 @@ function drawTrader(ctx, world, camX, camY, zoom) {
   const t = world.trader;
   const sx = (t.x - camX) * zoom + VIEW_W / 2;
   const sy = (t.y - camY) * zoom + VIEW_H / 2;
-  if (sx < -120 || sx > VIEW_W + 120 || sy < -120 || sy > VIEW_H + 120) return;
+  if (sx < -160 || sx > VIEW_W + 160 || sy < -160 || sy > VIEW_H + 160) return;
   const a = Math.atan2(world.ship.y - t.y, world.ship.x - t.x);
+  // v11: halo + big gold moth wings flapping slowly around the hull.
+  const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, 110 * zoom);
+  halo.addColorStop(0, 'rgba(255, 217, 77, 0.28)');
+  halo.addColorStop(1, 'rgba(255, 217, 77, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(sx, sy, 110 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  const flap = Math.sin(world.time * 1.5) * 0.3;
   ctx.save();
   ctx.translate(sx, sy);
   ctx.rotate(a);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(1, side);
+    ctx.rotate(flap * side * 0.5);
+    ctx.fillStyle = 'rgba(232, 200, 138, 0.55)';
+    ctx.strokeStyle = 'rgba(255, 217, 77, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, -34 * zoom, 34 * zoom, 24 * zoom, side * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(0, -58 * zoom, 20 * zoom, 13 * zoom, side * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = '#e8c88a';
   ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(30 * zoom, 0);
-  ctx.lineTo(-20 * zoom, 16 * zoom);
-  ctx.lineTo(-12 * zoom, 0);
-  ctx.lineTo(-20 * zoom, -16 * zoom);
+  ctx.moveTo(42 * zoom, 0);
+  ctx.lineTo(-28 * zoom, 22 * zoom);
+  ctx.lineTo(-16 * zoom, 0);
+  ctx.lineTo(-28 * zoom, -22 * zoom);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#ffd94d';
   ctx.beginPath();
-  ctx.arc(8 * zoom, 0, 4 * zoom, 0, Math.PI * 2);
+  ctx.arc(10 * zoom, 0, 6 * zoom, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   ctx.fillStyle = '#ffd94d';
-  ctx.font = 'bold 12px monospace';
+  ctx.font = 'bold 13px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('THE GILDED MOTH — BLACK MARKET', sx, sy - 40 * zoom);
+  ctx.fillText('★ THE GILDED MOTH — BLACK MARKET ★', sx, sy - 72 * zoom);
   if (world.traderNear) {
     ctx.fillStyle = '#f0d47a';
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText('press T to trade', sx, sy + 48 * zoom);
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText('press T to trade', sx, sy + 80 * zoom);
   }
 }
 
@@ -3898,29 +3947,49 @@ function drawPet(ctx, world, camX, camY, zoom) {
   if (!pet) return;
   const sx = (pet.x - camX) * zoom + VIEW_W / 2;
   const sy = (pet.y - camY) * zoom + VIEW_H / 2;
+  // v11: Pip is bigger, with a glow, flapping wings, an eye and an antenna.
+  const pr = 11 * zoom;
+  const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, pr * 2.6);
+  halo.addColorStop(0, 'rgba(155, 232, 255, 0.35)');
+  halo.addColorStop(1, 'rgba(155, 232, 255, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(sx, sy, pr * 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  const flap = Math.sin(world.time * 8) * 0.5;
   ctx.save();
   ctx.translate(sx, sy);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(1, side);
+    ctx.rotate(flap * side * 0.5);
+    ctx.fillStyle = 'rgba(155, 232, 255, 0.5)';
+    ctx.beginPath();
+    ctx.ellipse(0, -pr * 1.1, pr * 0.9, pr * 0.5, side * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = '#9be8ff';
   ctx.strokeStyle = 'rgba(12, 14, 24, 0.9)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(0, 0, 7 * zoom, 0, Math.PI * 2);
+  ctx.arc(0, 0, pr, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#0a1220';
   ctx.beginPath();
-  ctx.arc(2.5 * zoom, 0, 2.2 * zoom, 0, Math.PI * 2);
+  ctx.arc(3.5 * zoom, 0, 3 * zoom, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = '#9be8ff';
   ctx.beginPath();
-  ctx.moveTo(0, -7 * zoom);
-  ctx.lineTo(0, -12 * zoom);
+  ctx.moveTo(0, -pr);
+  ctx.lineTo(0, -pr * 1.7);
   ctx.stroke();
   ctx.restore();
   ctx.fillStyle = '#9be8ff';
-  ctx.font = 'bold 10px monospace';
+  ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`PIP Lv${pet.level}`, sx, sy - 16);
+  ctx.fillText(`PIP Lv${pet.level} · PET DRONE`, sx, sy - pr * 2.2 - 6);
 }
 
 function drawCustomPanel(ctx, world) {
